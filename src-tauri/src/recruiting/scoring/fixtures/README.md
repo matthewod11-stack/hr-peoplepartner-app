@@ -13,7 +13,7 @@ The frozen TypeScript reference for the **FHR-80 (Recruit S2.4) differential eva
 
 ## Provenance (current)
 
-Captured from **Sourcerer commit `4e1e0f8`** (`~/Projects/Sourcerer`) via `packages/eval/src/__tests__/dump-rust-reference.test.ts`.
+Captured from **Sourcerer commit `4e1e0f8`** (`~/Projects/hr-sourcerer`) via `packages/eval/src/__tests__/dump-rust-reference.test.ts`.
 
 ## Re-vendor procedure (when the TS scorer changes)
 
@@ -21,14 +21,14 @@ This fixture is a *frozen contract*: there is **no automated cross-repo drift de
 
 ```bash
 # 1. Regenerate the reference from the current Sourcerer TS
-cd ~/Projects/Sourcerer/packages/eval && pnpm vitest run dump-rust-reference
+cd ~/Projects/hr-sourcerer/packages/eval && pnpm vitest run dump-rust-reference
 
 # 2. Copy it here
 cp tmp/golden-ts-reference.json \
-   ~/Projects/peoplepartner/app/src-tauri/src/recruiting/scoring/fixtures/golden-ts-reference.json
+   ~/Projects/hr-peoplepartner-app/src-tauri/src/recruiting/scoring/fixtures/golden-ts-reference.json
 
 # 3. Re-run the differential gate (must stay green, or the port needs updating to match)
-cd ~/Projects/peoplepartner/app
+cd ~/Projects/hr-peoplepartner-app
 cargo test --manifest-path src-tauri/Cargo.toml golden_set_matches_ts_reference adversarial_vectors_match_ts_reference
 
 # 4. Update meta.sourcererCommit provenance above if it changed.

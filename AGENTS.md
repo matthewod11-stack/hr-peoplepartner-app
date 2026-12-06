@@ -5,7 +5,7 @@ People Partner macOS application. It is a Tauri 2 application with a React 18
 and TypeScript frontend, a Rust core, SQLite storage, and a Cloudflare Worker
 for the metered trial path.
 
-The parent `/Users/homebase/Projects/peoplepartner/AGENTS.md` supplies business
+The parent `/Users/homebase/Projects/hr-peoplepartner/AGENTS.md` supplies business
 and cross-repository rules. This file adds app-specific constraints.
 
 ## Establish current truth

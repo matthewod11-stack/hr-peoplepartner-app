@@ -1,7 +1,7 @@
 # Trial Proxy Hardening — Reference
 
 > **Status: Hardening complete and active in production.** All defense layers verified live on 2026-05-01.
-> **Issue:** [#3 — Harden trial proxy against abuse](https://github.com/matthewod11-stack/PeoplePartner/issues/3) (ready to close).
+> **Issue:** [#3 — Harden trial proxy against abuse](https://github.com/matthewod11-stack/hr-peoplepartner-app/issues/3) (ready to close).
 > **Threat model:** Scripted abuse (curl loops, scraping, automated quota bypass) — not nation-state.
 
 This document is a verification + maintenance reference. The original "rollout plan" version of this file (committed as part of issue #3 status update) was based on a misread of the codebase — it claimed an architectural gap that didn't exist. The corrected history below shows when each piece actually shipped.

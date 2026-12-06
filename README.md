@@ -2,8 +2,8 @@
 
 > Your company's HR brain — private, always in context, always ready to help.
 
-[![CI](https://github.com/matthewod11-stack/PeoplePartner/actions/workflows/ci.yml/badge.svg)](https://github.com/matthewod11-stack/PeoplePartner/actions/workflows/ci.yml)
-[![Security Audit](https://github.com/matthewod11-stack/PeoplePartner/actions/workflows/security.yml/badge.svg)](https://github.com/matthewod11-stack/PeoplePartner/actions/workflows/security.yml)
+[![CI](https://github.com/matthewod11-stack/hr-peoplepartner-app/actions/workflows/ci.yml/badge.svg)](https://github.com/matthewod11-stack/hr-peoplepartner-app/actions/workflows/ci.yml)
+[![Security Audit](https://github.com/matthewod11-stack/hr-peoplepartner-app/actions/workflows/security.yml/badge.svg)](https://github.com/matthewod11-stack/hr-peoplepartner-app/actions/workflows/security.yml)
 ![Tests](https://img.shields.io/badge/tests-799%20Rust-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-macOS%20(Apple%20Silicon%20%2B%20Intel)-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-blue)
