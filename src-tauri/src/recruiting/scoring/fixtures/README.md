@@ -25,10 +25,10 @@ cd ~/Projects/Sourcerer/packages/eval && pnpm vitest run dump-rust-reference
 
 # 2. Copy it here
 cp tmp/golden-ts-reference.json \
-   ~/Desktop/peoplepartner/app/src-tauri/src/recruiting/scoring/fixtures/golden-ts-reference.json
+   ~/Projects/peoplepartner/app/src-tauri/src/recruiting/scoring/fixtures/golden-ts-reference.json
 
 # 3. Re-run the differential gate (must stay green, or the port needs updating to match)
-cd ~/Desktop/peoplepartner/app
+cd ~/Projects/peoplepartner/app
 cargo test --manifest-path src-tauri/Cargo.toml golden_set_matches_ts_reference adversarial_vectors_match_ts_reference
 
 # 4. Update meta.sourcererCommit provenance above if it changed.
