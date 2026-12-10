@@ -269,7 +269,7 @@ async fn search_summaries_only(
         where_clause
     );
 
-    let mut query = sqlx::query_as::<_, ConversationSummary>(&query_str);
+    let mut query = sqlx::query_as::<_, ConversationSummary>(sqlx::AssertSqlSafe(query_str.as_str()));
     for keyword in &keywords {
         query = query.bind(format!("%{}%", keyword));
     }

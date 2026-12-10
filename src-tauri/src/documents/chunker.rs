@@ -253,20 +253,163 @@ pub fn parse_pdf(path: &Path) -> Result<Vec<RawChunk>, DocumentError> {
     Ok(split_oversized_chunks(chunks))
 }
 
+/// Upper bound on the decompressed size of `word/document.xml`. A docx is a
+/// zip container, so a small file can declare an enormous payload; reading
+/// stops here instead of exhausting memory on the watcher thread.
+const MAX_DOCX_XML_BYTES: u64 = 64 * 1024 * 1024;
+
+/// One top-level paragraph of a docx body: its text and paragraph style id.
+struct DocxParagraph {
+    text: String,
+    style: Option<String>,
+}
+
+/// Read `word/document.xml` out of the docx zip container.
+fn read_docx_document_xml(bytes: &[u8]) -> Result<String, String> {
+    use std::io::Read;
+
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))
+        .map_err(|e| format!("not a valid docx container: {}", e))?;
+    let entry = archive
+        .by_name("word/document.xml")
+        .map_err(|e| format!("missing word/document.xml: {}", e))?;
+
+    // Read one byte past the cap so an oversized entry is detected regardless
+    // of the size the zip header declares.
+    let mut xml = String::new();
+    entry
+        .take(MAX_DOCX_XML_BYTES + 1)
+        .read_to_string(&mut xml)
+        .map_err(|e| format!("could not read word/document.xml: {}", e))?;
+    if xml.len() as u64 > MAX_DOCX_XML_BYTES {
+        return Err(format!(
+            "word/document.xml exceeds the {} MB limit",
+            MAX_DOCX_XML_BYTES / (1024 * 1024)
+        ));
+    }
+    Ok(xml)
+}
+
+/// Extract the top-level body paragraphs from WordprocessingML.
+///
+/// Only text in runs directly under a body paragraph is collected
+/// (`document/body/p/r/t`), and the style comes from `p/pPr/pStyle`. Tables,
+/// hyperlinks, text boxes, and tracked-change wrappers are skipped, matching
+/// what the previous docx-rs based reader indexed.
+fn extract_docx_paragraphs(xml: &str) -> Result<Vec<DocxParagraph>, String> {
+    use quick_xml::events::Event;
+    use quick_xml::Reader;
+
+    const PARAGRAPH: [&str; 3] = ["document", "body", "p"];
+    const TEXT: [&str; 5] = ["document", "body", "p", "r", "t"];
+    const STYLE: [&str; 5] = ["document", "body", "p", "pPr", "pStyle"];
+
+    fn path_is(stack: &[String], path: &[&str]) -> bool {
+        stack.len() == path.len() && stack.iter().zip(path).all(|(a, b)| a == b)
+    }
+
+    fn style_of(e: &quick_xml::events::BytesStart<'_>) -> Option<String> {
+        e.attributes().flatten().find_map(|attr| {
+            if attr.key.local_name().as_ref() == "val" {
+                attr.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                    .ok()
+                    .map(|v| v.into_owned())
+            } else {
+                None
+            }
+        })
+    }
+
+    let mut reader = Reader::from_str(xml);
+    let mut stack: Vec<String> = Vec::new();
+    let mut paragraphs = Vec::new();
+    let mut current: Option<DocxParagraph> = None;
+
+    loop {
+        match reader.read_event().map_err(|e| e.to_string())? {
+            Event::Start(e) => {
+                stack.push(e.local_name().as_ref().to_string());
+                if path_is(&stack, &PARAGRAPH) {
+                    current = Some(DocxParagraph {
+                        text: String::new(),
+                        style: None,
+                    });
+                } else if path_is(&stack, &STYLE) {
+                    if let Some(para) = current.as_mut() {
+                        para.style = style_of(&e);
+                    }
+                }
+            }
+            Event::Empty(e) => {
+                // Self-closing elements never enter the stack; check the
+                // would-be path for `<w:pStyle w:val="..."/>`.
+                let name = e.local_name().as_ref().to_string();
+                if name == "pStyle" && path_is(&stack, &STYLE[..4]) {
+                    if let Some(para) = current.as_mut() {
+                        para.style = style_of(&e);
+                    }
+                }
+            }
+            Event::End(_) => {
+                if path_is(&stack, &PARAGRAPH) {
+                    if let Some(para) = current.take() {
+                        paragraphs.push(para);
+                    }
+                }
+                if stack.pop().is_none() {
+                    return Err("unbalanced closing tag".to_string());
+                }
+            }
+            Event::Text(t) if path_is(&stack, &TEXT) => {
+                if let Some(para) = current.as_mut() {
+                    para.text.push_str(&t.xml10_content());
+                }
+            }
+            Event::CData(t) if path_is(&stack, &TEXT) => {
+                if let Some(para) = current.as_mut() {
+                    para.text.push_str(&t.xml10_content());
+                }
+            }
+            // quick-xml reports `&amp;` and `&#8217;` as separate events
+            // rather than unescaping them inside the text event.
+            Event::GeneralRef(r) if path_is(&stack, &TEXT) => {
+                if let Some(para) = current.as_mut() {
+                    if let Some(ch) = r.resolve_char_ref().map_err(|e| e.to_string())? {
+                        para.text.push(ch);
+                    } else if let Some(s) =
+                        quick_xml::escape::resolve_predefined_entity(&r.xml10_content())
+                    {
+                        para.text.push_str(s);
+                    }
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+
+    if !stack.is_empty() {
+        return Err("unexpected end of document".to_string());
+    }
+    Ok(paragraphs)
+}
+
 /// Parse a .docx file. Extracts paragraph text, splits on heading styles.
 ///
-/// Wrapped in `catch_unwind` to defend the watcher thread against malformed
-/// docx files that may cause the (unmaintained) docx-rs 0.4 parser to panic.
+/// Reads the zip container and WordprocessingML directly (zip + quick-xml)
+/// instead of going through docx-rs, which pins a zip release with open
+/// advisories. Wrapped in `catch_unwind` so a malformed file can never take
+/// down the watcher thread.
 pub fn parse_docx(path: &Path) -> Result<Vec<RawChunk>, DocumentError> {
     let bytes = std::fs::read(path)?;
     let file_display = path.display().to_string();
 
     let read_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        docx_rs::read_docx(&bytes)
+        read_docx_document_xml(&bytes).and_then(|xml| extract_docx_paragraphs(&xml))
     }));
 
-    let doc = match read_result {
-        Ok(Ok(doc)) => doc,
+    let paragraphs = match read_result {
+        Ok(Ok(paragraphs)) => paragraphs,
         Ok(Err(e)) => {
             return Err(DocumentError::Parse {
                 file: file_display,
@@ -286,44 +429,31 @@ pub fn parse_docx(path: &Path) -> Result<Vec<RawChunk>, DocumentError> {
     let mut current_title: Option<String> = None;
     let mut current_content = String::new();
 
-    for child in doc.document.children {
-        if let docx_rs::DocumentChild::Paragraph(para) = child {
-            // Extract text from paragraph runs
-            let mut para_text = String::new();
-            for child in &para.children {
-                if let docx_rs::ParagraphChild::Run(run) = child {
-                    for child in &run.children {
-                        if let docx_rs::RunChild::Text(text) = child {
-                            para_text.push_str(&text.text);
-                        }
-                    }
-                }
-            }
+    for para in paragraphs {
+        let trimmed = para.text.trim().to_string();
+        if trimmed.is_empty() {
+            continue;
+        }
 
-            let trimmed = para_text.trim().to_string();
-            if trimmed.is_empty() {
-                continue;
-            }
+        // Check if this paragraph has a heading style
+        let is_heading = para
+            .style
+            .as_ref()
+            .map_or(false, |s| s.to_lowercase().starts_with("heading"));
 
-            // Check if this paragraph has a heading style
-            let is_heading = para.property.style.as_ref().map_or(false, |s| {
-                s.val.to_lowercase().starts_with("heading")
-            });
-
-            if is_heading {
-                // Flush current chunk
-                if !current_content.trim().is_empty() {
-                    chunks.push(RawChunk {
-                        section_title: current_title.take(),
-                        content: current_content.trim().to_string(),
-                    });
-                }
-                current_title = Some(trimmed);
-                current_content = String::new();
-            } else {
-                current_content.push_str(&trimmed);
-                current_content.push('\n');
+        if is_heading {
+            // Flush current chunk
+            if !current_content.trim().is_empty() {
+                chunks.push(RawChunk {
+                    section_title: current_title.take(),
+                    content: current_content.trim().to_string(),
+                });
             }
+            current_title = Some(trimmed);
+            current_content = String::new();
+        } else {
+            current_content.push_str(&trimmed);
+            current_content.push('\n');
         }
     }
 
@@ -527,6 +657,119 @@ mod tests {
         } else {
             panic!("expected DocumentError::Parse for malformed DOCX");
         }
+    }
+
+    /// Build a minimal docx (a zip holding `word/document.xml`) for tests.
+    fn write_test_docx(path: &Path, body_xml: &str) {
+        use std::io::Write;
+        let file = fs::File::create(path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        zip.start_file(
+            "word/document.xml",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        write!(
+            zip,
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{}</w:body></w:document>"#,
+            body_xml
+        )
+        .unwrap();
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn test_parse_docx_splits_on_heading_styles() {
+        let dir = TempDir::new().unwrap();
+        let docx_path = dir.path().join("policy.docx");
+        write_test_docx(
+            &docx_path,
+            r#"<w:p><w:r><w:t>Intro line.</w:t></w:r></w:p>
+               <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>PTO Policy</w:t></w:r></w:p>
+               <w:p><w:r><w:t xml:space="preserve">Employees accrue </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>15 days</w:t></w:r><w:r><w:t> per year.</w:t></w:r></w:p>
+               <w:p><w:r><w:t>Unused days roll over.</w:t></w:r></w:p>
+               <w:p><w:pPr><w:pStyle w:val="heading 2"></w:pStyle></w:pPr><w:r><w:t>Sick Leave</w:t></w:r></w:p>
+               <w:p><w:r><w:t>Five days.</w:t></w:r></w:p>
+               <w:sectPr/>"#,
+        );
+
+        let chunks = parse_docx(&docx_path).unwrap();
+        assert_eq!(chunks.len(), 3);
+        assert_eq!(chunks[0].section_title, None);
+        assert_eq!(chunks[0].content, "Intro line.");
+        assert_eq!(chunks[1].section_title.as_deref(), Some("PTO Policy"));
+        assert_eq!(
+            chunks[1].content,
+            "Employees accrue 15 days per year.\nUnused days roll over."
+        );
+        assert_eq!(chunks[2].section_title.as_deref(), Some("Sick Leave"));
+        assert_eq!(chunks[2].content, "Five days.");
+    }
+
+    #[test]
+    fn test_parse_docx_unescapes_entities() {
+        let dir = TempDir::new().unwrap();
+        let docx_path = dir.path().join("entities.docx");
+        write_test_docx(
+            &docx_path,
+            r#"<w:p><w:r><w:t>Pay &amp; benefits &lt;2026&gt; &#8212; it&#x2019;s here</w:t></w:r></w:p>"#,
+        );
+
+        let chunks = parse_docx(&docx_path).unwrap();
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(
+            chunks[0].content,
+            "Pay & benefits <2026> \u{2014} it\u{2019}s here"
+        );
+    }
+
+    #[test]
+    fn test_parse_docx_skips_text_outside_body_paragraph_runs() {
+        // Same scope as the docx-rs reader this replaced: table cells and
+        // hyperlink runs are not indexed, and field instructions are not text.
+        let dir = TempDir::new().unwrap();
+        let docx_path = dir.path().join("scope.docx");
+        write_test_docx(
+            &docx_path,
+            r#"<w:tbl><w:tr><w:tc><w:p><w:r><w:t>cell text</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+               <w:p><w:r><w:t>Kept.</w:t></w:r><w:hyperlink><w:r><w:t>link text</w:t></w:r></w:hyperlink><w:r><w:instrText>PAGE</w:instrText></w:r></w:p>"#,
+        );
+
+        let chunks = parse_docx(&docx_path).unwrap();
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0].content, "Kept.");
+    }
+
+    #[test]
+    fn test_parse_docx_without_document_xml_returns_error() {
+        use std::io::Write;
+        let dir = TempDir::new().unwrap();
+        let docx_path = dir.path().join("empty.docx");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&docx_path).unwrap());
+        zip.start_file("other.xml", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"<a/>").unwrap();
+        zip.finish().unwrap();
+
+        match parse_docx(&docx_path) {
+            Err(DocumentError::Parse { message, .. }) => {
+                assert!(message.contains("word/document.xml"), "got: {}", message)
+            }
+            other => panic!("expected DocumentError::Parse, got {:?}", other.map(|c| c.len())),
+        }
+    }
+
+    #[test]
+    fn test_parse_docx_truncated_xml_returns_error() {
+        let dir = TempDir::new().unwrap();
+        let docx_path = dir.path().join("truncated.docx");
+        // write_test_docx closes body/document, so leave a paragraph open instead.
+        write_test_docx(&docx_path, r#"<w:p><w:r><w:t>never closed"#);
+
+        assert!(matches!(
+            parse_docx(&docx_path),
+            Err(DocumentError::Parse { .. })
+        ));
     }
 
     #[test]

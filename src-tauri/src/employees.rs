@@ -400,7 +400,7 @@ pub async fn list_employees(
 
     // Get total count
     let count_query = format!("SELECT COUNT(*) as count FROM employees{}", where_clause);
-    let mut count_query_builder = sqlx::query(&count_query);
+    let mut count_query_builder = sqlx::query(sqlx::AssertSqlSafe(count_query.as_str()));
     for binding in &bindings {
         count_query_builder = count_query_builder.bind(binding);
     }
@@ -412,7 +412,7 @@ pub async fn list_employees(
         where_clause
     );
 
-    let mut list_query_builder = sqlx::query_as::<_, Employee>(&query);
+    let mut list_query_builder = sqlx::query_as::<_, Employee>(sqlx::AssertSqlSafe(query.as_str()));
     for binding in &bindings {
         list_query_builder = list_query_builder.bind(binding);
     }
@@ -475,7 +475,7 @@ pub async fn list_employees_with_ratings(
     );
 
     let mut ratings_query =
-        sqlx::query_as::<_, crate::performance_ratings::PerformanceRating>(&latest_ratings_query);
+        sqlx::query_as::<_, crate::performance_ratings::PerformanceRating>(sqlx::AssertSqlSafe(latest_ratings_query.as_str()));
     for employee_id in &employee_ids {
         ratings_query = ratings_query.bind(employee_id);
     }
