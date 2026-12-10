@@ -156,6 +156,16 @@ pub fn get_model_info(provider_id: &str, model_id: &str) -> Option<ModelInfo> {
         .find(|m| m.id == model_id)
 }
 
+/// Keep a saved model choice only while the catalog still lists it.
+///
+/// A choice saved before a catalog refresh can name a retired model. The
+/// provider factory already answers with the default in that case, so
+/// returning `None` here keeps the picker and recorded labels in step with
+/// the model that actually ran.
+pub fn listed_model(provider_id: &str, saved: Option<String>) -> Option<String> {
+    saved.filter(|id| get_model_info(provider_id, id).is_some())
+}
+
 // ============================================================================
 // Tests
 // ============================================================================
@@ -254,6 +264,19 @@ mod tests {
         ] {
             assert!(get_model_info(provider, id).is_none(), "{} still listed", id);
         }
+    }
+
+    #[test]
+    fn test_listed_model_keeps_current_and_drops_retired() {
+        assert_eq!(
+            listed_model("openai", Some("gpt-6-luna".into())).as_deref(),
+            Some("gpt-6-luna")
+        );
+        assert_eq!(listed_model("openai", Some("gpt-4o-mini".into())), None);
+        assert_eq!(listed_model("anthropic", Some("claude-opus-4-6".into())), None);
+        // A model from another provider is not a valid choice either.
+        assert_eq!(listed_model("openai", Some("claude-sonnet-5-5".into())), None);
+        assert_eq!(listed_model("openai", None), None);
     }
 
     #[test]

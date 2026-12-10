@@ -419,7 +419,12 @@ pub async fn resolve_active_provider(
         .await?
         .unwrap_or_else(|| "anthropic".to_string());
     let model_key = format!("active_model_{}", provider_id);
-    let model_id = crate::settings::get_setting(pool, &model_key).await?;
+    // A choice saved before a catalog refresh may name a retired model;
+    // treat it as "no choice" so labels match the default that answers.
+    let model_id = crate::models::listed_model(
+        &provider_id,
+        crate::settings::get_setting(pool, &model_key).await?,
+    );
     Ok(ActiveProvider {
         provider_id,
         model_id,
@@ -531,6 +536,12 @@ pub async fn send_message_with_temperature(
     result
 }
 
+/// Shown when a stream ends without any answer text. Current models reason
+/// before answering and that reasoning counts against the output cap, so a
+/// reply can be cut off (or declined) before the first visible word.
+const EMPTY_RESPONSE_MESSAGE: &str =
+    "The model finished without writing an answer. Please try again or shorten the question.";
+
 /// Process an SSE stream response, emitting "chat-stream" events to the frontend.
 /// Shared between BYOK and trial proxy streaming paths.
 ///
@@ -605,6 +616,9 @@ async fn process_sse_stream<R: tauri::Runtime>(
                                 }
                             }
                             StreamDelta::Done => {
+                                if full_response.trim().is_empty() {
+                                    return Err(ChatError::ApiError(EMPTY_RESPONSE_MESSAGE.to_string()));
+                                }
                                 let verification = query_type.map(|qt| {
                                     crate::context::verify_response(
                                         &full_response,
@@ -632,6 +646,10 @@ async fn process_sse_stream<R: tauri::Runtime>(
                 }
             }
         }
+    }
+
+    if full_response.trim().is_empty() {
+        return Err(ChatError::ApiError(EMPTY_RESPONSE_MESSAGE.to_string()));
     }
 
     Ok(full_response)
@@ -977,12 +995,29 @@ mod tests {
         crate::settings::set_setting(&pool, "active_provider", "openai")
             .await
             .unwrap();
+        crate::settings::set_setting(&pool, "active_model_openai", "gpt-6-luna")
+            .await
+            .unwrap();
+        let active = resolve_active_provider(&pool).await.unwrap();
+        assert_eq!(active.provider_id, "openai");
+        assert_eq!(active.model_id.as_deref(), Some("gpt-6-luna"));
+    }
+
+    #[tokio::test]
+    async fn resolve_active_provider_drops_retired_saved_model() {
+        // A selection saved before a catalog refresh must not be reported
+        // (or recorded on audit rows) as the model in use: the provider
+        // factory answers with the default instead.
+        let pool = test_pool().await;
+        crate::settings::set_setting(&pool, "active_provider", "openai")
+            .await
+            .unwrap();
         crate::settings::set_setting(&pool, "active_model_openai", "gpt-4o-mini")
             .await
             .unwrap();
         let active = resolve_active_provider(&pool).await.unwrap();
         assert_eq!(active.provider_id, "openai");
-        assert_eq!(active.model_id.as_deref(), Some("gpt-4o-mini"));
+        assert_eq!(active.model_id, None);
     }
 
     #[tokio::test]

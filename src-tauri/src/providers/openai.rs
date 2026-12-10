@@ -57,7 +57,6 @@ struct Choice {
     #[allow(dead_code)]
     index: u32,
     message: ChoiceMessage,
-    #[allow(dead_code)]
     finish_reason: Option<String>,
 }
 
@@ -248,6 +247,20 @@ impl Provider for OpenAIProvider {
             .first()
             .and_then(|c| c.message.content.clone())
             .unwrap_or_default();
+
+        // Reasoning counts against the token cap, so a reply can be cut off
+        // before any visible text. Report that instead of a blank success.
+        let cut_off = response
+            .choices
+            .first()
+            .and_then(|c| c.finish_reason.as_deref())
+            == Some("length");
+        if cut_off && content.trim().is_empty() {
+            return Err(
+                "The model ran out of output budget before writing an answer. Please try again or shorten the question."
+                    .to_string(),
+            );
+        }
 
         Ok(ProviderResponse {
             content,
@@ -464,6 +477,31 @@ mod tests {
         assert_eq!(req.messages[1].role, "user");
         assert_eq!(req.messages[1].content, "Hello");
         assert_eq!(req.stream, Some(true));
+    }
+
+    #[test]
+    fn test_parse_response_cut_off_during_reasoning_is_an_error() {
+        let provider = OpenAIProvider::new();
+        let body = r#"{
+            "id": "chatcmpl-1",
+            "model": "gpt-6.2-sol",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": ""}, "finish_reason": "length"}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 16000, "total_tokens": 16010}
+        }"#;
+        let err = provider.parse_response(body).unwrap_err();
+        assert!(err.contains("ran out of output budget"), "got: {err}");
+    }
+
+    #[test]
+    fn test_parse_response_truncated_with_text_is_kept() {
+        let provider = OpenAIProvider::new();
+        let body = r#"{
+            "id": "chatcmpl-1",
+            "model": "gpt-6.2-sol",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "Partial"}, "finish_reason": "length"}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 16000, "total_tokens": 16010}
+        }"#;
+        assert_eq!(provider.parse_response(body).unwrap().content, "Partial");
     }
 
     fn temperature_test_model(supports_temperature: bool) -> ModelInfo {
