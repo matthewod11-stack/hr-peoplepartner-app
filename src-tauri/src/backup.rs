@@ -6,13 +6,13 @@
 //! - flate2 for compression
 
 use aes_gcm::{
-    aead::{Aead, KeyInit, OsRng, Payload},
+    aead::{Aead, KeyInit, Payload},
     Aes256Gcm, Nonce,
 };
 use argon2::{password_hash::SaltString, Algorithm, Argon2, Params, PasswordHasher, Version};
 use chrono::{DateTime, Utc};
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
-use rand::RngCore;
+use rand::{rngs::OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqliteConnection, SqlitePool};
 use std::io::{Read, Write};
@@ -394,7 +394,7 @@ fn encrypt_data(data: &[u8], password: &str) -> Result<Vec<u8>, BackupError> {
 
     let cipher = Aes256Gcm::new_from_slice(&key)
         .map_err(|e| BackupError::Encryption(format!("Cipher init error: {}", e)))?;
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    let nonce = Nonce::from(nonce_bytes);
 
     // Build the header. AAD is the slice [..ENVELOPE_AAD_LEN] of this buffer.
     let mut header = Vec::with_capacity(ENVELOPE_HEADER_LEN);
@@ -409,7 +409,7 @@ fn encrypt_data(data: &[u8], password: &str) -> Result<Vec<u8>, BackupError> {
 
     let aad = &header[..ENVELOPE_AAD_LEN];
     let ciphertext = cipher
-        .encrypt(nonce, Payload { msg: data, aad })
+        .encrypt(&nonce, Payload { msg: data, aad })
         .map_err(|e| BackupError::Encryption(format!("Encryption error: {}", e)))?;
 
     let mut result = Vec::with_capacity(ENVELOPE_HEADER_LEN + ciphertext.len());
@@ -452,10 +452,10 @@ fn decrypt_envelope(encrypted: &[u8], password: &str) -> Result<Vec<u8>, BackupE
     let key = derive_key_envelope(password, salt, m_kib, t, p)?;
     let cipher = Aes256Gcm::new_from_slice(&key)
         .map_err(|e| BackupError::Encryption(format!("Cipher init error: {}", e)))?;
-    let nonce = Nonce::from_slice(nonce_bytes);
+    let nonce = Nonce::try_from(nonce_bytes).map_err(|_| BackupError::InvalidBackup)?;
 
     cipher
-        .decrypt(nonce, Payload { msg: ciphertext, aad })
+        .decrypt(&nonce, Payload { msg: ciphertext, aad })
         .map_err(|_| BackupError::InvalidPassword)
 }
 
@@ -470,9 +470,9 @@ fn decrypt_legacy(encrypted: &[u8], password: &str) -> Result<Vec<u8>, BackupErr
     let key = derive_key_legacy(password, salt)?;
     let cipher = Aes256Gcm::new_from_slice(&key)
         .map_err(|e| BackupError::Encryption(format!("Cipher init error: {}", e)))?;
-    let nonce = Nonce::from_slice(nonce_bytes);
+    let nonce = Nonce::try_from(nonce_bytes).map_err(|_| BackupError::InvalidBackup)?;
     cipher
-        .decrypt(nonce, ciphertext)
+        .decrypt(&nonce, ciphertext)
         .map_err(|_| BackupError::InvalidPassword)
 }
 
@@ -1402,8 +1402,8 @@ mod tests {
 
         let key = derive_key_legacy(password, &salt).unwrap();
         let cipher = Aes256Gcm::new_from_slice(&key).unwrap();
-        let nonce = Nonce::from_slice(&nonce_bytes);
-        let ciphertext = cipher.encrypt(nonce, data).unwrap();
+        let nonce = Nonce::from(nonce_bytes);
+        let ciphertext = cipher.encrypt(&nonce, data).unwrap();
 
         let mut out = Vec::with_capacity(SALT_LENGTH + NONCE_LENGTH + ciphertext.len());
         out.extend_from_slice(&salt);
@@ -1426,6 +1426,38 @@ mod tests {
 
         let decrypted = decrypt_data(&legacy, password).unwrap();
         assert_eq!(decrypted, data);
+    }
+
+    /// Decode a lowercase hex string (fixtures below).
+    fn unhex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    // Fixed blobs written by aes-gcm 0.10.3, the version in every release
+    // through v0.2.8. `synthesize_legacy_backup` above encrypts with whatever
+    // aes-gcm is currently linked, so it can't catch a crate bump that changes
+    // the bytes on disk. These can: if either fails, shipped backups no
+    // longer open.
+    const FIXTURE_PASSWORD: &str = "fixture-password-0.10";
+    const FIXTURE_LEGACY_AES_GCM_0_10: &str = "111111111111111111111111111111112222222222222222222222228a609287099e93c98ca3c111489c4bb8226e5e276b0cd08415c38beca09b0f73b4c5a2";
+    const FIXTURE_ENVELOPE_AES_GCM_0_10: &str = "5050423101004c0000020000000100000011111111111111111111111111111111222222222222222222222222836b83830688c3cac5bddc1c4e8c19bf6d68486abe474e45660846140cff75e2aa05c7f625";
+
+    #[test]
+    fn legacy_backup_written_by_aes_gcm_0_10_still_decrypts() {
+        let blob = unhex(FIXTURE_LEGACY_AES_GCM_0_10);
+        let decrypted = decrypt_data(&blob, FIXTURE_PASSWORD).unwrap();
+        assert_eq!(decrypted, b"legacy fixture body");
+    }
+
+    #[test]
+    fn envelope_backup_written_by_aes_gcm_0_10_still_decrypts() {
+        let blob = unhex(FIXTURE_ENVELOPE_AES_GCM_0_10);
+        assert_eq!(&blob[..4], ENVELOPE_MAGIC);
+        let decrypted = decrypt_data(&blob, FIXTURE_PASSWORD).unwrap();
+        assert_eq!(decrypted, b"envelope fixture body");
     }
 
     #[test]
