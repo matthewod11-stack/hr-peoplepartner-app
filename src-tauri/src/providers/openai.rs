@@ -4,6 +4,7 @@
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
+use crate::models::ModelInfo;
 use crate::provider::{Provider, ProviderConfig, ProviderMessage, ProviderResponse, StreamDelta};
 
 // ============================================================================
@@ -11,8 +12,8 @@ use crate::provider::{Provider, ProviderConfig, ProviderMessage, ProviderRespons
 // ============================================================================
 
 const OPENAI_API_URL: &str = "https://api.openai.com/v1/chat/completions";
-const MODEL: &str = "gpt-4o";
-const MAX_TOKENS: u32 = 4096;
+const MODEL: &str = "gpt-6.2-sol";
+const MAX_TOKENS: u32 = 16_000;
 
 // ============================================================================
 // OpenAI Wire Types (Request)
@@ -21,7 +22,9 @@ const MAX_TOKENS: u32 = 4096;
 #[derive(Debug, Serialize)]
 struct ChatCompletionRequest {
     model: String,
-    max_tokens: u32,
+    /// Covers visible output plus reasoning tokens. `max_tokens` is
+    /// deprecated and rejected by reasoning models.
+    max_completion_tokens: u32,
     messages: Vec<OpenAIMessage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     stream: Option<bool>,
@@ -131,16 +134,18 @@ impl OpenAIProvider {
                 model: MODEL.to_string(),
                 max_tokens: MAX_TOKENS,
                 api_url: OPENAI_API_URL.to_string(),
+                supports_temperature: false,
             },
         }
     }
 
-    pub fn new_with_model(model_id: &str, max_tokens: u32) -> Self {
+    pub fn new_with_model(info: &ModelInfo) -> Self {
         Self {
             config: ProviderConfig {
-                model: model_id.to_string(),
-                max_tokens,
+                model: info.id.clone(),
+                max_tokens: info.max_output_tokens,
                 api_url: OPENAI_API_URL.to_string(),
+                supports_temperature: info.supports_temperature,
             },
         }
     }
@@ -174,10 +179,10 @@ impl OpenAIProvider {
 
         ChatCompletionRequest {
             model: self.config.model.clone(),
-            max_tokens: self.config.max_tokens,
+            max_completion_tokens: self.config.max_tokens,
             messages: openai_messages,
             stream: if stream { Some(true) } else { None },
-            temperature,
+            temperature: temperature.filter(|_| self.config.supports_temperature),
         }
     }
 }
@@ -307,8 +312,8 @@ mod tests {
     fn test_openai_provider_config() {
         let provider = OpenAIProvider::new();
         let config = provider.config();
-        assert_eq!(config.model, "gpt-4o");
-        assert_eq!(config.max_tokens, 4096);
+        assert_eq!(config.model, "gpt-6.2-sol");
+        assert_eq!(config.max_tokens, 16_000);
         assert_eq!(config.api_url, "https://api.openai.com/v1/chat/completions");
     }
 
@@ -450,8 +455,8 @@ mod tests {
         let system = Some("You are helpful.".to_string());
 
         let req = provider.build_chat_request(&messages, &system, true, None);
-        assert_eq!(req.model, "gpt-4o");
-        assert_eq!(req.max_tokens, 4096);
+        assert_eq!(req.model, "gpt-6.2-sol");
+        assert_eq!(req.max_completion_tokens, 16_000);
         // System prompt becomes messages[0]
         assert_eq!(req.messages.len(), 2);
         assert_eq!(req.messages[0].role, "system");
@@ -461,14 +466,37 @@ mod tests {
         assert_eq!(req.stream, Some(true));
     }
 
+    fn temperature_test_model(supports_temperature: bool) -> ModelInfo {
+        ModelInfo {
+            id: "test-model".into(),
+            display_name: "Test".into(),
+            context_window: 200_000,
+            max_output_tokens: 16_000,
+            tier: crate::models::ModelTier::Recommended,
+            is_default: false,
+            supports_temperature,
+        }
+    }
+
     #[test]
-    fn test_chat_request_includes_temperature_when_set() {
-        let p = OpenAIProvider::new();
+    fn test_request_includes_temperature_when_model_supports_it() {
+        let p = OpenAIProvider::new_with_model(&temperature_test_model(true));
         let msgs = vec![ProviderMessage { role: "user".into(), content: "hi".into() }];
         let body = p.build_chat_request(&msgs, &None, false, Some(0.2));
         let json = serde_json::to_value(&body).unwrap();
         let t = json["temperature"].as_f64().expect("temperature should be a number");
         assert!((t - 0.2).abs() < 1e-5, "temperature should be ~0.2, got {t}");
+    }
+
+    #[test]
+    fn test_request_drops_temperature_when_model_rejects_it() {
+        // Current models 400 on (or ignore) a custom temperature.
+        for p in [OpenAIProvider::new(), OpenAIProvider::new_with_model(&temperature_test_model(false))] {
+            let msgs = vec![ProviderMessage { role: "user".into(), content: "hi".into() }];
+            let body = p.build_chat_request(&msgs, &None, false, Some(0.2));
+            let json = serde_json::to_value(&body).unwrap();
+            assert!(json.get("temperature").is_none(), "temperature must be dropped");
+        }
     }
 
     #[test]

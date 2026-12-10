@@ -20,9 +20,9 @@ pub fn get_provider(id: &str, model_override: Option<&str>) -> Option<Box<dyn Pr
     if let Some(model_id) = model_override {
         if let Some(info) = models::get_model_info(id, model_id) {
             return match id {
-                "anthropic" => Some(Box::new(AnthropicProvider::new_with_model(model_id, info.max_output_tokens))),
-                "openai" => Some(Box::new(OpenAIProvider::new_with_model(model_id, info.max_output_tokens))),
-                "gemini" => Some(Box::new(GeminiProvider::new_with_model(model_id, info.max_output_tokens))),
+                "anthropic" => Some(Box::new(AnthropicProvider::new_with_model(&info))),
+                "openai" => Some(Box::new(OpenAIProvider::new_with_model(&info))),
+                "gemini" => Some(Box::new(GeminiProvider::new_with_model(&info))),
                 _ => None,
             };
         }

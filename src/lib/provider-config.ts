@@ -41,8 +41,8 @@ export const PROVIDER_META: Record<string, ProviderMeta> = {
   },
   openai: {
     displayName: 'OpenAI',
-    modelName: 'GPT-4o',
-    description: 'GPT-4o by OpenAI — fast, versatile AI assistant',
+    modelName: 'GPT',
+    description: 'GPT by OpenAI — fast, versatile AI assistant',
     consoleUrl: 'https://platform.openai.com',
     keysUrl: 'https://platform.openai.com/api-keys',
     keyPrefixHint: 'sk-...',
@@ -59,7 +59,7 @@ export const PROVIDER_META: Record<string, ProviderMeta> = {
   },
   gemini: {
     displayName: 'Google Gemini',
-    modelName: 'Gemini Pro',
+    modelName: 'Gemini',
     description: 'Gemini by Google — powerful multimodal AI',
     consoleUrl: 'https://aistudio.google.com',
     keysUrl: 'https://aistudio.google.com/apikey',

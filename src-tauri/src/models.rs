@@ -29,75 +29,110 @@ pub struct ModelInfo {
     pub max_output_tokens: u32,
     pub tier: ModelTier,
     pub is_default: bool,
+    /// False when the model rejects or ignores a custom `temperature`.
+    pub supports_temperature: bool,
 }
 
 // ============================================================================
 // Catalog
 // ============================================================================
 
+/// Date the catalog below was last checked against each provider's model
+/// and deprecation pages. Bump it whenever the entries are re-verified.
+pub const CATALOG_LAST_VERIFIED: &str = "2026-12-10";
+
 /// Get all available models for a given provider.
+///
+/// `max_output_tokens` is the cap the app sends, not the model's ceiling.
+/// Every model listed here reasons before answering and counts that
+/// reasoning against the cap, so the caps leave room for it.
 pub fn models_for_provider(provider_id: &str) -> Vec<ModelInfo> {
     match provider_id {
         "anthropic" => vec![
             ModelInfo {
-                id: "claude-sonnet-4-6".into(),
-                display_name: "Claude Sonnet 4.6".into(),
-                context_window: 200_000,
-                max_output_tokens: 8192,
+                id: "claude-sonnet-5-5".into(),
+                display_name: "Claude Sonnet 5.5".into(),
+                context_window: 1_000_000,
+                max_output_tokens: 16_000,
                 tier: ModelTier::Recommended,
                 is_default: true,
+                supports_temperature: false,
             },
             ModelInfo {
-                id: "claude-opus-4-6".into(),
-                display_name: "Claude Opus 4.6".into(),
-                context_window: 200_000,
-                max_output_tokens: 8192,
+                id: "claude-opus-5-5".into(),
+                display_name: "Claude Opus 5.5".into(),
+                context_window: 1_000_000,
+                max_output_tokens: 16_000,
                 tier: ModelTier::Premium,
                 is_default: false,
+                supports_temperature: false,
             },
             ModelInfo {
-                id: "claude-haiku-4-5-20251001".into(),
-                display_name: "Claude Haiku 4.5".into(),
-                context_window: 200_000,
-                max_output_tokens: 8192,
+                id: "claude-haiku-5-5".into(),
+                display_name: "Claude Haiku 5.5".into(),
+                context_window: 1_000_000,
+                max_output_tokens: 16_000,
                 tier: ModelTier::Fast,
                 is_default: false,
+                supports_temperature: false,
             },
         ],
         "openai" => vec![
             ModelInfo {
-                id: "gpt-4o".into(),
-                display_name: "GPT-4o".into(),
-                context_window: 128_000,
-                max_output_tokens: 4096,
+                id: "gpt-6.2-sol".into(),
+                display_name: "GPT-6.2 Sol".into(),
+                context_window: 1_050_000,
+                max_output_tokens: 16_000,
                 tier: ModelTier::Recommended,
                 is_default: true,
+                supports_temperature: false,
             },
             ModelInfo {
-                id: "gpt-4o-mini".into(),
-                display_name: "GPT-4o Mini".into(),
-                context_window: 128_000,
-                max_output_tokens: 4096,
+                id: "gpt-6.2-astra".into(),
+                display_name: "GPT-6.2 Astra".into(),
+                context_window: 1_050_000,
+                max_output_tokens: 16_000,
+                tier: ModelTier::Premium,
+                is_default: false,
+                supports_temperature: false,
+            },
+            ModelInfo {
+                id: "gpt-6-luna".into(),
+                display_name: "GPT-6 Luna".into(),
+                context_window: 1_050_000,
+                max_output_tokens: 16_000,
                 tier: ModelTier::Fast,
                 is_default: false,
+                supports_temperature: false,
             },
         ],
         "gemini" => vec![
             ModelInfo {
-                id: "gemini-2.5-flash".into(),
-                display_name: "Gemini 2.5 Flash".into(),
-                context_window: 1_000_000,
-                max_output_tokens: 8192,
+                id: "gemini-4-hydrogen".into(),
+                display_name: "Gemini 4 Hydrogen".into(),
+                context_window: 1_048_576,
+                max_output_tokens: 32_768,
                 tier: ModelTier::Recommended,
                 is_default: true,
+                supports_temperature: false,
             },
             ModelInfo {
-                id: "gemini-2.5-pro".into(),
-                display_name: "Gemini 2.5 Pro".into(),
-                context_window: 1_000_000,
-                max_output_tokens: 8192,
+                id: "gemini-4-carbon".into(),
+                display_name: "Gemini 4 Carbon".into(),
+                context_window: 1_048_576,
+                max_output_tokens: 32_768,
                 tier: ModelTier::Premium,
                 is_default: false,
+                supports_temperature: false,
+            },
+            ModelInfo {
+                id: "gemini-3.5-flash-lite".into(),
+                display_name: "Gemini 3.5 Flash-Lite".into(),
+                context_window: 1_048_576,
+                max_output_tokens: 16_000,
+                tier: ModelTier::Fast,
+                is_default: false,
+                supports_temperature: false,
             },
         ],
         _ => vec![],
@@ -107,9 +142,9 @@ pub fn models_for_provider(provider_id: &str) -> Vec<ModelInfo> {
 /// Get the default model ID for a provider.
 pub fn default_model_for_provider(provider_id: &str) -> Option<&'static str> {
     match provider_id {
-        "anthropic" => Some("claude-sonnet-4-6"),
-        "openai" => Some("gpt-4o"),
-        "gemini" => Some("gemini-2.5-flash"),
+        "anthropic" => Some("claude-sonnet-5-5"),
+        "openai" => Some("gpt-6.2-sol"),
+        "gemini" => Some("gemini-4-hydrogen"),
         _ => None,
     }
 }
@@ -129,29 +164,32 @@ pub fn get_model_info(provider_id: &str, model_id: &str) -> Option<ModelInfo> {
 mod tests {
     use super::*;
 
+    const PROVIDERS: [&str; 3] = ["anthropic", "openai", "gemini"];
+
     #[test]
     fn test_anthropic_models() {
         let models = models_for_provider("anthropic");
         assert_eq!(models.len(), 3);
-        assert_eq!(models[0].id, "claude-sonnet-4-6");
+        assert_eq!(models[0].id, "claude-sonnet-5-5");
         assert!(models[0].is_default);
-        assert_eq!(models[1].id, "claude-opus-4-6");
+        assert_eq!(models[1].id, "claude-opus-5-5");
         assert!(!models[1].is_default);
+        assert_eq!(models[2].id, "claude-haiku-5-5");
     }
 
     #[test]
     fn test_openai_models() {
         let models = models_for_provider("openai");
-        assert_eq!(models.len(), 2);
-        assert_eq!(models[0].id, "gpt-4o");
+        assert_eq!(models.len(), 3);
+        assert_eq!(models[0].id, "gpt-6.2-sol");
         assert!(models[0].is_default);
     }
 
     #[test]
     fn test_gemini_models() {
         let models = models_for_provider("gemini");
-        assert_eq!(models.len(), 2);
-        assert_eq!(models[0].id, "gemini-2.5-flash");
+        assert_eq!(models.len(), 3);
+        assert_eq!(models[0].id, "gemini-4-hydrogen");
         assert!(models[0].is_default);
     }
 
@@ -163,30 +201,64 @@ mod tests {
 
     #[test]
     fn test_default_model_for_provider() {
-        assert_eq!(default_model_for_provider("anthropic"), Some("claude-sonnet-4-6"));
-        assert_eq!(default_model_for_provider("openai"), Some("gpt-4o"));
-        assert_eq!(default_model_for_provider("gemini"), Some("gemini-2.5-flash"));
+        assert_eq!(default_model_for_provider("anthropic"), Some("claude-sonnet-5-5"));
+        assert_eq!(default_model_for_provider("openai"), Some("gpt-6.2-sol"));
+        assert_eq!(default_model_for_provider("gemini"), Some("gemini-4-hydrogen"));
         assert_eq!(default_model_for_provider("unknown"), None);
     }
 
     #[test]
+    fn test_default_model_matches_catalog_default() {
+        // Two sources name the default; they must not drift apart.
+        for provider in &PROVIDERS {
+            let flagged = models_for_provider(provider)
+                .into_iter()
+                .find(|m| m.is_default)
+                .map(|m| m.id);
+            assert_eq!(
+                flagged.as_deref(),
+                default_model_for_provider(provider),
+                "{} default mismatch",
+                provider
+            );
+        }
+    }
+
+    #[test]
     fn test_get_model_info_found() {
-        let info = get_model_info("anthropic", "claude-opus-4-6").unwrap();
-        assert_eq!(info.display_name, "Claude Opus 4.6");
-        assert_eq!(info.context_window, 200_000);
-        assert_eq!(info.max_output_tokens, 8192);
+        let info = get_model_info("anthropic", "claude-opus-5-5").unwrap();
+        assert_eq!(info.display_name, "Claude Opus 5.5");
+        assert_eq!(info.context_window, 1_000_000);
+        assert_eq!(info.max_output_tokens, 16_000);
         assert_eq!(info.tier, ModelTier::Premium);
+        assert!(!info.supports_temperature);
     }
 
     #[test]
     fn test_get_model_info_not_found() {
         assert!(get_model_info("anthropic", "nonexistent").is_none());
-        assert!(get_model_info("unknown", "gpt-4o").is_none());
+        assert!(get_model_info("unknown", "gpt-6.2-sol").is_none());
+    }
+
+    #[test]
+    fn test_retired_models_are_not_listed() {
+        // A saved selection of one of these falls back to the provider default.
+        for (provider, id) in [
+            ("anthropic", "claude-sonnet-4-6"),
+            ("anthropic", "claude-opus-4-6"),
+            ("anthropic", "claude-haiku-4-5-20251001"),
+            ("openai", "gpt-4o"),
+            ("openai", "gpt-4o-mini"),
+            ("gemini", "gemini-2.5-flash"),
+            ("gemini", "gemini-2.5-pro"),
+        ] {
+            assert!(get_model_info(provider, id).is_none(), "{} still listed", id);
+        }
     }
 
     #[test]
     fn test_each_provider_has_exactly_one_default() {
-        for provider in &["anthropic", "openai", "gemini"] {
+        for provider in &PROVIDERS {
             let models = models_for_provider(provider);
             let defaults: Vec<_> = models.iter().filter(|m| m.is_default).collect();
             assert_eq!(defaults.len(), 1, "{} should have exactly one default model", provider);
@@ -194,12 +266,31 @@ mod tests {
     }
 
     #[test]
-    fn test_context_windows_are_reasonable() {
-        for provider in &["anthropic", "openai", "gemini"] {
-            for model in models_for_provider(provider) {
-                assert!(model.context_window >= 100_000, "{} context window too small", model.id);
-                assert!(model.max_output_tokens >= 4096, "{} max_output too small", model.id);
+    fn test_each_provider_has_one_model_per_tier() {
+        for provider in &PROVIDERS {
+            let models = models_for_provider(provider);
+            for tier in [ModelTier::Recommended, ModelTier::Premium, ModelTier::Fast] {
+                let n = models.iter().filter(|m| m.tier == tier).count();
+                assert_eq!(n, 1, "{} should have one {:?} model", provider, tier);
             }
         }
+    }
+
+    #[test]
+    fn test_limits_are_reasonable() {
+        for provider in &PROVIDERS {
+            for model in models_for_provider(provider) {
+                assert!(model.context_window >= 100_000, "{} context window too small", model.id);
+                // Reasoning counts against the cap, so it needs headroom.
+                assert!(model.max_output_tokens >= 16_000, "{} max_output too small", model.id);
+            }
+        }
+    }
+
+    #[test]
+    fn test_catalog_last_verified_is_a_date() {
+        let parts: Vec<_> = CATALOG_LAST_VERIFIED.split('-').collect();
+        assert_eq!(parts.len(), 3);
+        assert!(parts.iter().all(|p| p.chars().all(|c| c.is_ascii_digit())));
     }
 }
