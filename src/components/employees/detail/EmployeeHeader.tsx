@@ -35,11 +35,19 @@ export function EmployeeHeader({
 
         {/* Name & title */}
         <div className="flex-1 min-w-0">
-          <h3 className="font-medium text-stone-800 text-lg truncate">
+          {/* Wrap to two lines rather than truncate: the rail is narrow and
+              the name is the only thing that says whose profile this is (#155). */}
+          <h3
+            className="font-medium text-stone-800 text-lg leading-snug line-clamp-2 break-words"
+            title={employee.full_name}
+          >
             {employee.full_name}
           </h3>
           {employee.job_title && (
-            <p className="text-sm text-stone-500 truncate">
+            <p
+              className="text-sm text-stone-500 line-clamp-2 break-words"
+              title={employee.job_title}
+            >
               {employee.job_title}
             </p>
           )}
@@ -51,24 +59,25 @@ export function EmployeeHeader({
               </span>
             )}
           </div>
-        </div>
 
-        {/* Prep Brief — hidden for sample employees (#118) */}
-        {onPrepBrief && !employee.is_sample && (
-          <button
-            onClick={onPrepBrief}
-            className="px-2.5 py-1.5 text-xs font-medium text-teal-700 bg-teal-50 hover:bg-teal-100 rounded-lg transition-colors self-start"
-            aria-label={`Generate prep brief for ${employee.full_name}`}
-          >
-            Prep Brief
-          </button>
-        )}
+          {/* Prep Brief sits under the name so it never competes with it for
+              width (#155). Hidden for sample employees (#118). */}
+          {onPrepBrief && !employee.is_sample && (
+            <button
+              onClick={onPrepBrief}
+              className="mt-2.5 px-2.5 py-1.5 text-xs font-medium text-teal-700 bg-teal-50 hover:bg-teal-100 rounded-lg transition-colors"
+              aria-label={`Generate prep brief for ${employee.full_name}`}
+            >
+              Prep Brief
+            </button>
+          )}
+        </div>
 
         {/* Edit button */}
         {onEdit && (
           <button
             onClick={onEdit}
-            className="p-2.5 text-stone-500 hover:text-stone-700 hover:bg-stone-100 rounded-lg transition-colors"
+            className="p-2.5 -mr-1.5 -mt-1 shrink-0 text-stone-500 hover:text-stone-700 hover:bg-stone-100 rounded-lg transition-colors"
             aria-label="Edit employee"
           >
             <svg
