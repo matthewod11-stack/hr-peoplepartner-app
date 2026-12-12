@@ -6,12 +6,12 @@ dist/
 build/
 
 # Rust / Cargo
+# Cargo.lock is tracked: this is an application, and the lockfile is what
+# pins the audited dependency versions for every checkout, CI and release.
 target/
-Cargo.lock
 
 # Tauri
 src-tauri/target/
-src-tauri/Cargo.lock
 
 # Environment files
 .env
