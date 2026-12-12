@@ -362,6 +362,8 @@ export interface ModelInfo {
   max_output_tokens: number;
   tier: ModelTier;
   is_default: boolean;
+  /** False when the model rejects or ignores a custom temperature */
+  supports_temperature: boolean;
 }
 
 // =============================================================================

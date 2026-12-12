@@ -8,7 +8,7 @@ import { getModelsForProvider, getActiveModel, setActiveModel } from '../../lib/
 interface ModelSelectorProps {
   /** The currently active provider ID */
   providerId: string;
-  /** Whether in trial mode (disables selection) */
+  /** Whether in trial mode: the trial service picks the model, so none is shown as selected */
   disabled?: boolean;
 }
 
@@ -54,7 +54,10 @@ export function ModelSelector({ providerId, disabled = false }: ModelSelectorPro
   };
 
   // Determine which model is effectively selected (explicit selection or default)
-  const effectiveModelId = activeModelId ?? models.find(m => m.is_default)?.id ?? '';
+  // In trial mode the trial service chooses the model, so no row is marked.
+  const effectiveModelId = disabled
+    ? ''
+    : activeModelId ?? models.find(m => m.is_default)?.id ?? '';
 
   if (loading) {
     return (
@@ -119,7 +122,7 @@ export function ModelSelector({ providerId, disabled = false }: ModelSelectorPro
       </div>
       {disabled && (
         <p className="text-[11px] text-stone-400 ml-1">
-          Model selection is available in paid mode.
+          The free trial runs on a Claude model chosen by the trial service. You can pick a model once you add your own API key.
         </p>
       )}
     </div>

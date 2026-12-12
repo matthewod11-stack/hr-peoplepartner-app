@@ -131,9 +131,12 @@ pub(crate) async fn get_active_model(
     provider_id: String,
 ) -> Result<Option<String>, String> {
     let key = format!("active_model_{}", provider_id);
-    settings::get_setting(&state.pool, &key)
+    let saved = settings::get_setting(&state.pool, &key)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    // Hide a selection the catalog no longer lists, so the picker shows the
+    // default that actually answers.
+    Ok(models::listed_model(&provider_id, saved))
 }
 
 /// Set the active model for a provider (validates against catalog)

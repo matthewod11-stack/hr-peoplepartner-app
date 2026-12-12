@@ -4,6 +4,7 @@
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
+use crate::models::ModelInfo;
 use crate::provider::{Provider, ProviderConfig, ProviderMessage, ProviderResponse, StreamDelta};
 
 // ============================================================================
@@ -11,8 +12,8 @@ use crate::provider::{Provider, ProviderConfig, ProviderMessage, ProviderRespons
 // ============================================================================
 
 const GEMINI_API_BASE: &str = "https://generativelanguage.googleapis.com/v1beta";
-const MODEL: &str = "gemini-2.5-flash";
-const MAX_TOKENS: u32 = 8192;
+const MODEL: &str = "gemini-4-hydrogen";
+const MAX_TOKENS: u32 = 32_768;
 
 // ============================================================================
 // Gemini Wire Types (Request)
@@ -118,16 +119,18 @@ impl GeminiProvider {
                 model: MODEL.to_string(),
                 max_tokens: MAX_TOKENS,
                 api_url: GEMINI_API_BASE.to_string(),
+                supports_temperature: false,
             },
         }
     }
 
-    pub fn new_with_model(model_id: &str, max_tokens: u32) -> Self {
+    pub fn new_with_model(info: &ModelInfo) -> Self {
         Self {
             config: ProviderConfig {
-                model: model_id.to_string(),
-                max_tokens,
+                model: info.id.clone(),
+                max_tokens: info.max_output_tokens,
                 api_url: GEMINI_API_BASE.to_string(),
+                supports_temperature: info.supports_temperature,
             },
         }
     }
@@ -177,7 +180,7 @@ impl GeminiProvider {
             system_instruction,
             generation_config: GenerationConfig {
                 max_output_tokens: self.config.max_tokens,
-                temperature,
+                temperature: temperature.filter(|_| self.config.supports_temperature),
             },
         }
     }
@@ -341,8 +344,8 @@ mod tests {
     fn test_gemini_provider_config() {
         let provider = GeminiProvider::new();
         let config = provider.config();
-        assert_eq!(config.model, "gemini-2.5-flash");
-        assert_eq!(config.max_tokens, 8192);
+        assert_eq!(config.model, "gemini-4-hydrogen");
+        assert_eq!(config.max_tokens, 32_768);
         assert_eq!(
             config.api_url,
             "https://generativelanguage.googleapis.com/v1beta"
@@ -372,7 +375,7 @@ mod tests {
         let provider = GeminiProvider::new();
         assert_eq!(
             provider.generate_url(),
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"
         );
     }
 
@@ -381,7 +384,7 @@ mod tests {
         let provider = GeminiProvider::new();
         assert_eq!(
             provider.stream_url(),
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:streamGenerateContent?alt=sse"
         );
     }
 
@@ -559,14 +562,37 @@ mod tests {
         assert_eq!(req.contents.len(), 1);
     }
 
+    fn temperature_test_model(supports_temperature: bool) -> ModelInfo {
+        ModelInfo {
+            id: "test-model".into(),
+            display_name: "Test".into(),
+            context_window: 200_000,
+            max_output_tokens: 16_000,
+            tier: crate::models::ModelTier::Recommended,
+            is_default: false,
+            supports_temperature,
+        }
+    }
+
     #[test]
-    fn test_generate_request_includes_temperature_when_set() {
-        let p = GeminiProvider::new();
+    fn test_request_includes_temperature_when_model_supports_it() {
+        let p = GeminiProvider::new_with_model(&temperature_test_model(true));
         let msgs = vec![ProviderMessage { role: "user".into(), content: "hi".into() }];
         let body = p.build_generate_request(&msgs, &None, Some(0.2));
         let json = serde_json::to_value(&body).unwrap();
         let t = json["generationConfig"]["temperature"].as_f64().expect("temperature should be a number");
         assert!((t - 0.2).abs() < 1e-5, "temperature should be ~0.2, got {t}");
+    }
+
+    #[test]
+    fn test_request_drops_temperature_when_model_rejects_it() {
+        // Current models 400 on (or ignore) a custom temperature.
+        for p in [GeminiProvider::new(), GeminiProvider::new_with_model(&temperature_test_model(false))] {
+            let msgs = vec![ProviderMessage { role: "user".into(), content: "hi".into() }];
+            let body = p.build_generate_request(&msgs, &None, Some(0.2));
+            let json = serde_json::to_value(&body).unwrap();
+            assert!(json["generationConfig"].get("temperature").is_none(), "temperature must be dropped");
+        }
     }
 
     #[test]

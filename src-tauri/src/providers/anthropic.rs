@@ -4,6 +4,7 @@
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
+use crate::models::ModelInfo;
 use crate::provider::{Provider, ProviderConfig, ProviderMessage, ProviderResponse, StreamDelta};
 
 // ============================================================================
@@ -12,8 +13,8 @@ use crate::provider::{Provider, ProviderConfig, ProviderMessage, ProviderRespons
 
 const ANTHROPIC_API_URL: &str = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
-const MODEL: &str = "claude-sonnet-4-6";
-const MAX_TOKENS: u32 = 8192;
+const MODEL: &str = "claude-sonnet-5-5";
+const MAX_TOKENS: u32 = 16_000;
 
 // ============================================================================
 // Anthropic Wire Types (Request/Response)
@@ -138,7 +139,6 @@ struct StreamMessageStart {
 #[derive(Debug, Deserialize)]
 struct TextDelta {
     #[serde(rename = "type")]
-    #[allow(dead_code)]
     delta_type: String,
     #[serde(default)]
     text: String,
@@ -171,16 +171,18 @@ impl AnthropicProvider {
                 model: MODEL.to_string(),
                 max_tokens: MAX_TOKENS,
                 api_url: ANTHROPIC_API_URL.to_string(),
+                supports_temperature: false,
             },
         }
     }
 
-    pub fn new_with_model(model_id: &str, max_tokens: u32) -> Self {
+    pub fn new_with_model(info: &ModelInfo) -> Self {
         Self {
             config: ProviderConfig {
-                model: model_id.to_string(),
-                max_tokens,
+                model: info.id.clone(),
+                max_tokens: info.max_output_tokens,
                 api_url: ANTHROPIC_API_URL.to_string(),
+                supports_temperature: info.supports_temperature,
             },
         }
     }
@@ -206,7 +208,7 @@ impl AnthropicProvider {
                 .collect(),
             system: system_prompt.clone(),
             stream: if stream { Some(true) } else { None },
-            temperature,
+            temperature: temperature.filter(|_| self.config.supports_temperature),
         }
     }
 }
@@ -292,7 +294,9 @@ impl Provider for AnthropicProvider {
     fn parse_sse_event(&self, data: &str) -> Option<StreamDelta> {
         let event: StreamEvent = serde_json::from_str(data).ok()?;
         match event {
-            StreamEvent::ContentBlockDelta { delta, .. } => {
+            // Thinking and signature deltas share this event type and carry
+            // no answer text; only text deltas reach the UI.
+            StreamEvent::ContentBlockDelta { delta, .. } if delta.delta_type == "text_delta" => {
                 Some(StreamDelta::TextDelta(delta.text))
             }
             StreamEvent::MessageStop => Some(StreamDelta::Done),
@@ -334,8 +338,8 @@ mod tests {
     fn test_anthropic_provider_config() {
         let provider = AnthropicProvider::new();
         let config = provider.config();
-        assert_eq!(config.model, "claude-sonnet-4-6");
-        assert_eq!(config.max_tokens, 8192);
+        assert_eq!(config.model, "claude-sonnet-5-5");
+        assert_eq!(config.max_tokens, 16_000);
         assert_eq!(config.api_url, "https://api.anthropic.com/v1/messages");
     }
 
@@ -445,8 +449,8 @@ mod tests {
         let system = Some("You are helpful.".to_string());
 
         let req = provider.build_message_request(&messages, &system, true, None);
-        assert_eq!(req.model, "claude-sonnet-4-6");
-        assert_eq!(req.max_tokens, 8192);
+        assert_eq!(req.model, "claude-sonnet-5-5");
+        assert_eq!(req.max_tokens, 16_000);
         assert_eq!(req.messages.len(), 1);
         assert_eq!(req.messages[0].role, "user");
         assert_eq!(req.messages[0].content, "Hello");
@@ -470,13 +474,68 @@ mod tests {
     }
 
     #[test]
-    fn test_message_request_includes_temperature_when_set() {
-        let p = AnthropicProvider::new();
+    fn test_parse_sse_ignores_thinking_and_signature_deltas() {
+        // Current models think before answering; those deltas are not answer text.
+        let provider = AnthropicProvider::new();
+        let thinking = r#"{"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": ""}}"#;
+        let signature = r#"{"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "abc"}}"#;
+        assert!(provider.parse_sse_event(thinking).is_none());
+        assert!(provider.parse_sse_event(signature).is_none());
+
+        let start = r#"{"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": "", "signature": ""}}"#;
+        assert!(provider.parse_sse_event(start).is_none());
+    }
+
+    #[test]
+    fn test_parse_response_skips_thinking_blocks() {
+        let provider = AnthropicProvider::new();
+        let body = r#"{
+            "id": "msg_1",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-sonnet-5-5",
+            "content": [
+                {"type": "thinking", "thinking": "", "signature": "sig"},
+                {"type": "text", "text": "Answer."}
+            ],
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 10, "output_tokens": 20}
+        }"#;
+        let parsed = provider.parse_response(body).unwrap();
+        assert_eq!(parsed.content, "Answer.");
+    }
+
+    fn temperature_test_model(supports_temperature: bool) -> ModelInfo {
+        ModelInfo {
+            id: "test-model".into(),
+            display_name: "Test".into(),
+            context_window: 200_000,
+            max_output_tokens: 16_000,
+            tier: crate::models::ModelTier::Recommended,
+            is_default: false,
+            supports_temperature,
+        }
+    }
+
+    #[test]
+    fn test_request_includes_temperature_when_model_supports_it() {
+        let p = AnthropicProvider::new_with_model(&temperature_test_model(true));
         let msgs = vec![ProviderMessage { role: "user".into(), content: "hi".into() }];
         let body = p.build_message_request(&msgs, &None, false, Some(0.2));
         let json = serde_json::to_value(&body).unwrap();
         let t = json["temperature"].as_f64().expect("temperature should be a number");
         assert!((t - 0.2).abs() < 1e-5, "temperature should be ~0.2, got {t}");
+    }
+
+    #[test]
+    fn test_request_drops_temperature_when_model_rejects_it() {
+        // Current models 400 on (or ignore) a custom temperature.
+        for p in [AnthropicProvider::new(), AnthropicProvider::new_with_model(&temperature_test_model(false))] {
+            let msgs = vec![ProviderMessage { role: "user".into(), content: "hi".into() }];
+            let body = p.build_message_request(&msgs, &None, false, Some(0.2));
+            let json = serde_json::to_value(&body).unwrap();
+            assert!(json.get("temperature").is_none(), "temperature must be dropped");
+        }
     }
 
     #[test]

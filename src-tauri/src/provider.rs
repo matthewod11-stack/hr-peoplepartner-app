@@ -32,6 +32,9 @@ pub struct ProviderConfig {
     pub model: String,
     pub max_tokens: u32,
     pub api_url: String,
+    /// Whether the model accepts a custom `temperature`. Current reasoning
+    /// models reject or ignore it, so providers drop the field when false.
+    pub supports_temperature: bool,
 }
 
 /// Provider info for listing available providers (serializable for frontend)
