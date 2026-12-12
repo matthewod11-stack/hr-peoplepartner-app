@@ -828,6 +828,19 @@ pub async fn send_message_streaming<R: tauri::Runtime>(
     result.map(|_| ())
 }
 
+/// Bring the local trial counter in line with a request the proxy accepted:
+/// its `X-Trial-Used` value when present, otherwise one more message. Mirrors
+/// what the command layer does after a successful trial reply.
+async fn sync_accepted_trial_usage(pool: &crate::db::DbPool, usage: &TrialUsageMetadata) {
+    let synced = match usage.used {
+        Some(used) => crate::trial::set_trial_messages_used(pool, used).await,
+        None => crate::trial::increment_trial_messages(pool).await.map(|_| ()),
+    };
+    if let Err(e) = synced {
+        log::warn!("trial usage sync failed after an empty reply: {e}");
+    }
+}
+
 /// Send a message through the trial proxy with streaming response.
 /// Routes through the proxy URL instead of directly to Anthropic.
 /// The proxy manages the API key; we send a device ID for quota tracking.
@@ -929,7 +942,7 @@ pub async fn send_message_streaming_trial<R: tauri::Runtime>(
             );
         }
 
-        let full = process_sse_stream(
+        let stream = process_sse_stream(
             &app,
             response,
             &anthropic,
@@ -939,8 +952,14 @@ pub async fn send_message_streaming_trial<R: tauri::Runtime>(
             &mut streamed,
             emit_chunks,
         )
-        .await?;
-        Ok((usage, full))
+        .await;
+        // An empty answer still arrived on an accepted (HTTP 200) request, so
+        // the proxy has counted it. Callers only sync usage on success or on
+        // a limit error, so record it here before the error propagates.
+        if matches!(&stream, Err(ChatError::ApiError(msg)) if msg == EMPTY_RESPONSE_MESSAGE) {
+            sync_accepted_trial_usage(pool, &usage).await;
+        }
+        Ok((usage, stream?))
     }
     .await;
 
@@ -1627,5 +1646,62 @@ mod tests {
             response_meta.starts_with("[STREAM_CANCELLED after"),
             "cancelled row must record partial progress: {response_meta}"
         );
+    }
+
+    /// Drive the trial path against a proxy that accepts the request (HTTP
+    /// 200) but streams no answer text, and return the stored usage count.
+    async fn trial_used_after_empty_reply(extra_headers: &str, used_before: u32) -> u32 {
+        let pool = test_pool().await;
+        crate::trial::set_trial_messages_used(&pool, used_before)
+            .await
+            .unwrap();
+        let url = spawn_one_shot_server(format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n{extra_headers}connection: close\r\n\r\ndata: {{\"type\": \"message_stop\"}}\n\n"
+        ))
+        .await;
+
+        let app = tauri::test::mock_app();
+        let registry = StreamRegistry::new();
+        let result = send_message_streaming_trial(
+            app.handle().clone(),
+            &registry,
+            "stream-empty".to_string(),
+            &pool,
+            egress_ctx(),
+            vec![make_message("user", "hello")],
+            None,
+            &url,
+            "device-1",
+            None,
+            None,
+            None,
+            true,
+        )
+        .await;
+        assert!(
+            matches!(&result, Err(ChatError::ApiError(msg)) if msg == EMPTY_RESPONSE_MESSAGE),
+            "an empty reply must surface as the empty-answer error: {result:?}"
+        );
+
+        // Read the counter directly: get_trial_status also touches the Keychain.
+        crate::settings::get_setting(&pool, "trial_messages_used")
+            .await
+            .unwrap()
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(0)
+    }
+
+    #[tokio::test]
+    async fn trial_empty_reply_syncs_usage_from_proxy_header() {
+        // The proxy counted the message before the model produced nothing;
+        // the local allowance must follow the proxy's number.
+        let used = trial_used_after_empty_reply("x-trial-used: 7\r\nx-trial-limit: 50\r\n", 3).await;
+        assert_eq!(used, 7);
+    }
+
+    #[tokio::test]
+    async fn trial_empty_reply_counts_locally_without_proxy_header() {
+        let used = trial_used_after_empty_reply("", 3).await;
+        assert_eq!(used, 4);
     }
 }
