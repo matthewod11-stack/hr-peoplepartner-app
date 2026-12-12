@@ -615,13 +615,13 @@ mod tests {
             }
 
             if trimmed.ends_with(';') && !inside_begin_block {
-                sqlx::query(&current_statement).execute(pool).await.unwrap();
+                sqlx::query(sqlx::AssertSqlSafe(current_statement.as_str())).execute(pool).await.unwrap();
                 current_statement.clear();
             }
         }
 
         if !current_statement.trim().is_empty() {
-            sqlx::query(&current_statement).execute(pool).await.unwrap();
+            sqlx::query(sqlx::AssertSqlSafe(current_statement.as_str())).execute(pool).await.unwrap();
         }
     }
 

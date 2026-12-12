@@ -396,7 +396,7 @@ pub async fn get_employee_context(
         let placeholders = cycle_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
         let query = format!("SELECT id, name FROM review_cycles WHERE id IN ({})", placeholders);
 
-        let mut query_builder = sqlx::query(&query);
+        let mut query_builder = sqlx::query(sqlx::AssertSqlSafe(query.as_str()));
         for id in &cycle_ids {
             query_builder = query_builder.bind(id);
         }
@@ -487,7 +487,7 @@ pub async fn get_employee_contexts(
          FROM employees WHERE id IN ({})",
         placeholders
     );
-    let mut q = sqlx::query_as::<_, EmployeeRow>(&basic_query);
+    let mut q = sqlx::query_as::<_, EmployeeRow>(sqlx::AssertSqlSafe(basic_query.as_str()));
     for id in employee_ids {
         q = q.bind(id);
     }
@@ -513,7 +513,7 @@ pub async fn get_employee_contexts(
             "SELECT id, full_name FROM employees WHERE id IN ({})",
             mgr_placeholders
         );
-        let mut q = sqlx::query(&mgr_query);
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(mgr_query.as_str()));
         for id in &manager_ids {
             q = q.bind(id);
         }
@@ -541,7 +541,7 @@ pub async fn get_employee_contexts(
         ORDER BY rc.start_date DESC"#,
         placeholders
     );
-    let mut q = sqlx::query_as::<_, RatingRowWithEmpId>(&ratings_query);
+    let mut q = sqlx::query_as::<_, RatingRowWithEmpId>(sqlx::AssertSqlSafe(ratings_query.as_str()));
     for id in employee_ids {
         q = q.bind(id);
     }
@@ -574,7 +574,7 @@ pub async fn get_employee_contexts(
          ORDER BY survey_date DESC",
         placeholders
     );
-    let mut q = sqlx::query_as::<_, EnpsRowWithEmpId>(&enps_query);
+    let mut q = sqlx::query_as::<_, EnpsRowWithEmpId>(sqlx::AssertSqlSafe(enps_query.as_str()));
     for id in employee_ids {
         q = q.bind(id);
     }
@@ -604,7 +604,7 @@ pub async fn get_employee_contexts(
         GROUP BY employee_id"#,
         placeholders
     );
-    let mut q = sqlx::query_as::<_, ReviewMetaRowWithEmpId>(&reviews_query);
+    let mut q = sqlx::query_as::<_, ReviewMetaRowWithEmpId>(sqlx::AssertSqlSafe(reviews_query.as_str()));
     for id in employee_ids {
         q = q.bind(id);
     }
@@ -678,7 +678,7 @@ pub async fn get_employee_contexts(
                 "SELECT id, name FROM review_cycles WHERE id IN ({})",
                 cyc_placeholders
             );
-            let mut qb = sqlx::query(&cyc_query);
+            let mut qb = sqlx::query(sqlx::AssertSqlSafe(cyc_query.as_str()));
             for cid in &cycle_ids {
                 qb = qb.bind(cid);
             }
@@ -942,7 +942,7 @@ pub async fn find_employees_by_theme(
         "#,
     );
 
-    let mut q = sqlx::query_as::<_, (String, i64)>(&query);
+    let mut q = sqlx::query_as::<_, (String, i64)>(sqlx::AssertSqlSafe(query.as_str()));
     for theme in themes {
         // JSON-array substring match — the leading quote is intentional so "leadership"
         // matches but "nonleadership" does not.
