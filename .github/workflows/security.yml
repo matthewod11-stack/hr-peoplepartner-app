@@ -40,28 +40,16 @@ jobs:
         run: cargo install cargo-audit --locked
 
       # Default behavior: fails on vulnerabilities, logs (but does not fail on)
-      # unmaintained/unsound warnings. Tighten to `--deny warnings` once #29
-      # retires pdf-extract 0.7 / docx-rs 0.4.
+      # unmaintained/unsound warnings.
       #
-      # --ignore RUSTSEC-2023-0071: rsa 0.9.x Marvin-attack timing sidechannel.
-      # No upstream fix available. Pulled in transitively by sqlx-macros-core's
-      # sqlx-mysql driver even though we only enable the sqlite feature — the
-      # MySQL code path is never invoked at runtime. Revisit when rsa publishes
-      # a constant-time fix or sqlx-macros splits drivers behind features.
-      #
-      # --ignore RUSTSEC-2026-0194 / RUSTSEC-2026-0195: quick-xml parser DoS.
-      # Direct document-parser deps are upgraded below to remove the fixed
-      # lopdf advisory and older quick-xml@0.31 path. The remaining vulnerable
-      # quick-xml versions are transitive through current upstream releases of
-      # calamine/docx-rs/Tauri plist. Keep malformed-document parsing wrapped in
-      # catch_unwind and revisit when those crates expose quick-xml >= 0.41.
+      # No --ignore flags. The three earlier ignores are no longer needed:
+      # sqlx 0.9 dropped the rsa path (RUSTSEC-2023-0071), and with calamine
+      # 0.40 plus the in-repo docx reader every quick-xml in the tree is
+      # >= 0.42 (RUSTSEC-2026-0194 / RUSTSEC-2026-0195). Add an ignore back only
+      # with a written reason, as before.
       - name: Run cargo audit
         working-directory: src-tauri
-        run: >-
-          cargo audit
-          --ignore RUSTSEC-2023-0071
-          --ignore RUSTSEC-2026-0194
-          --ignore RUSTSEC-2026-0195
+        run: cargo audit
 
   npm-audit:
     name: npm audit (${{ matrix.name }})

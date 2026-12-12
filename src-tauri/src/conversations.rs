@@ -166,7 +166,7 @@ pub async fn update_conversation(
     );
 
     // Build the query with bindings
-    let mut sqlx_query = sqlx::query(&query);
+    let mut sqlx_query = sqlx::query(sqlx::AssertSqlSafe(query.as_str()));
     for binding in &bindings {
         sqlx_query = sqlx_query.bind(binding);
     }

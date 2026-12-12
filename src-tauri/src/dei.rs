@@ -235,7 +235,7 @@ pub async fn get_representation_breakdown(
 
     // Build query based on whether we have a department filter
     let rows = if let Some(dept) = filter_department {
-        sqlx::query_as::<_, BreakdownRow>(&format!(
+        sqlx::query_as::<_, BreakdownRow>(sqlx::AssertSqlSafe(format!(
             r#"
             SELECT COALESCE({}, 'Not Specified') as label, COUNT(*) as count
             FROM employees
@@ -244,12 +244,12 @@ pub async fn get_representation_breakdown(
             ORDER BY count DESC
             "#,
             column, column
-        ))
+        )))
         .bind(dept)
         .fetch_all(pool)
         .await?
     } else {
-        sqlx::query_as::<_, BreakdownRow>(&format!(
+        sqlx::query_as::<_, BreakdownRow>(sqlx::AssertSqlSafe(format!(
             r#"
             SELECT COALESCE({}, 'Not Specified') as label, COUNT(*) as count
             FROM employees
@@ -258,7 +258,7 @@ pub async fn get_representation_breakdown(
             ORDER BY count DESC
             "#,
             column, column
-        ))
+        )))
         .fetch_all(pool)
         .await?
     };
@@ -308,7 +308,7 @@ pub async fn get_rating_parity(
         _ => return Err(DeiError::InvalidInput(format!("Invalid group_by: {}", group_by))),
     };
 
-    let rows = sqlx::query_as::<_, RatingParityRow>(&format!(
+    let rows = sqlx::query_as::<_, RatingParityRow>(sqlx::AssertSqlSafe(format!(
         r#"
         WITH latest_ratings AS (
             SELECT
@@ -331,7 +331,7 @@ pub async fn get_rating_parity(
         ORDER BY avg_rating DESC
         "#,
         column, column, column
-    ))
+    )))
     .fetch_all(pool)
     .await?;
 
@@ -403,7 +403,7 @@ pub async fn get_promotion_rates(
         keyword_conditions.join(" OR ")
     );
 
-    let rows = sqlx::query_as::<_, PromotionRow>(&format!(
+    let rows = sqlx::query_as::<_, PromotionRow>(sqlx::AssertSqlSafe(format!(
         r#"
         SELECT
             COALESCE({}, 'Not Specified') as label,
@@ -415,12 +415,12 @@ pub async fn get_promotion_rates(
         ORDER BY total_count DESC
         "#,
         column, promotion_case, column
-    ))
+    )))
     .fetch_all(pool)
     .await?;
 
     // Calculate overall rate
-    let overall_row = sqlx::query_as::<_, (i64, i64)>(&format!(
+    let overall_row = sqlx::query_as::<_, (i64, i64)>(sqlx::AssertSqlSafe(format!(
         r#"
         SELECT
             COUNT(*) as total,
@@ -429,7 +429,7 @@ pub async fn get_promotion_rates(
         WHERE status = 'active'
         "#,
         promotion_case
-    ))
+    )))
     .fetch_one(pool)
     .await?;
 

@@ -348,7 +348,7 @@ pub async fn list_audit_entries(
     );
 
     // Build query with dynamic bindings
-    let mut sqlx_query = sqlx::query_as::<_, AuditEntry>(&query);
+    let mut sqlx_query = sqlx::query_as::<_, AuditEntry>(sqlx::AssertSqlSafe(query.as_str()));
     for binding in &bindings {
         sqlx_query = sqlx_query.bind(binding);
     }
@@ -418,7 +418,7 @@ pub async fn count_audit_entries(
         conditions.join(" AND ")
     );
 
-    let mut sqlx_query = sqlx::query_as::<_, (i64,)>(&query);
+    let mut sqlx_query = sqlx::query_as::<_, (i64,)>(sqlx::AssertSqlSafe(query.as_str()));
     for binding in &bindings {
         sqlx_query = sqlx_query.bind(binding);
     }
@@ -472,7 +472,7 @@ pub async fn export_to_csv(
         conditions.join(" AND ")
     );
 
-    let mut sqlx_query = sqlx::query_as::<_, AuditEntry>(&query);
+    let mut sqlx_query = sqlx::query_as::<_, AuditEntry>(sqlx::AssertSqlSafe(query.as_str()));
     for binding in &bindings {
         sqlx_query = sqlx_query.bind(binding);
     }

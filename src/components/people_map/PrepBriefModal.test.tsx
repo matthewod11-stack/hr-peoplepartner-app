@@ -124,6 +124,24 @@ describe('PrepBriefModal', () => {
 });
 
 describe('EmployeeHeader Prep Brief action', () => {
+  it('keeps the full name readable with the action present (#155)', () => {
+    const fullName = 'Maximilian Featherstonehaugh-Abernathy';
+    render(
+      <EmployeeHeader
+        employee={employee({ full_name: fullName })}
+        onPrepBrief={() => {}}
+        onEdit={() => {}}
+      />
+    );
+    const heading = screen.getByRole('heading', { name: fullName });
+    expect(heading).not.toHaveClass('truncate');
+    expect(heading).toHaveAttribute('title', fullName);
+    // The action lives inside the name block, not beside it, so it cannot
+    // squeeze the name's width.
+    const action = screen.getByRole('button', { name: /generate prep brief/i });
+    expect(heading.parentElement).toContainElement(action);
+  });
+
   it('shows the action for a real employee', () => {
     render(<EmployeeHeader employee={employee()} onPrepBrief={() => {}} />);
     expect(

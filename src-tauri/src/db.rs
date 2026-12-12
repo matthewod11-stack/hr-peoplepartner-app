@@ -348,7 +348,7 @@ async fn apply_migration(pool: &DbPool, version: i64, name: &str, sql: &str) -> 
     let mut tx = pool.begin().await?;
 
     for stmt in &statements {
-        sqlx::query(stmt)
+        sqlx::query(sqlx::AssertSqlSafe(stmt.as_str()))
             .execute(&mut *tx)
             .await
             .map_err(|e| {
