@@ -134,8 +134,8 @@ pub(crate) async fn get_active_model(
     let saved = settings::get_setting(&state.pool, &key)
         .await
         .map_err(|e| e.to_string())?;
-    // Hide a selection the catalog no longer lists, so the picker shows the
-    // default that actually answers.
+    // Resolve a selection the catalog no longer lists, so the picker shows
+    // the model that actually answers.
     Ok(models::listed_model(&provider_id, saved))
 }
 

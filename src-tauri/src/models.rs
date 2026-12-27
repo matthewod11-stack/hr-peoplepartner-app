@@ -156,14 +156,42 @@ pub fn get_model_info(provider_id: &str, model_id: &str) -> Option<ModelInfo> {
         .find(|m| m.id == model_id)
 }
 
-/// Keep a saved model choice only while the catalog still lists it.
+/// Tier each delisted model had in the last release that offered it.
+/// When a catalog refresh drops a model, add it here.
+fn delisted_tier(provider_id: &str, model_id: &str) -> Option<ModelTier> {
+    match (provider_id, model_id) {
+        ("anthropic", "claude-sonnet-4-6") => Some(ModelTier::Recommended),
+        ("anthropic", "claude-opus-4-6") => Some(ModelTier::Premium),
+        ("anthropic", "claude-haiku-4-5-20251001") => Some(ModelTier::Fast),
+        ("openai", "gpt-4o") => Some(ModelTier::Recommended),
+        ("openai", "gpt-4o-mini") => Some(ModelTier::Fast),
+        ("gemini", "gemini-2.5-flash") => Some(ModelTier::Recommended),
+        ("gemini", "gemini-2.5-pro") => Some(ModelTier::Premium),
+        _ => None,
+    }
+}
+
+/// The model that answers for a saved choice.
 ///
-/// A choice saved before a catalog refresh can name a retired model. The
-/// provider factory already answers with the default in that case, so
-/// returning `None` here keeps the picker and recorded labels in step with
-/// the model that actually ran.
+/// A choice saved before a catalog refresh can name a delisted model. It moves
+/// to the current model of the same tier, so someone who picked a low-cost
+/// model is not switched to one that bills their own key many times more.
+/// `None` for an id the app never offered; callers then use the default.
+///
+/// The provider factory and the picker both resolve through here, so what the
+/// app shows is what it sends.
+pub fn current_model(provider_id: &str, saved_id: &str) -> Option<ModelInfo> {
+    get_model_info(provider_id, saved_id).or_else(|| {
+        let tier = delisted_tier(provider_id, saved_id)?;
+        models_for_provider(provider_id)
+            .into_iter()
+            .find(|m| m.tier == tier)
+    })
+}
+
+/// `current_model` for an optional saved setting, as an id.
 pub fn listed_model(provider_id: &str, saved: Option<String>) -> Option<String> {
-    saved.filter(|id| get_model_info(provider_id, id).is_some())
+    current_model(provider_id, &saved?).map(|m| m.id)
 }
 
 // ============================================================================
@@ -252,7 +280,7 @@ mod tests {
 
     #[test]
     fn test_retired_models_are_not_listed() {
-        // A saved selection of one of these falls back to the provider default.
+        // A saved selection of one of these moves to its successor (see below).
         for (provider, id) in [
             ("anthropic", "claude-sonnet-4-6"),
             ("anthropic", "claude-opus-4-6"),
@@ -267,13 +295,24 @@ mod tests {
     }
 
     #[test]
-    fn test_listed_model_keeps_current_and_drops_retired() {
+    fn test_listed_model_keeps_current_and_moves_delisted_within_tier() {
         assert_eq!(
             listed_model("openai", Some("gpt-6-luna".into())).as_deref(),
             Some("gpt-6-luna")
         );
-        assert_eq!(listed_model("openai", Some("gpt-4o-mini".into())), None);
-        assert_eq!(listed_model("anthropic", Some("claude-opus-4-6".into())), None);
+        for (provider, saved, now) in [
+            ("openai", "gpt-4o", "gpt-6.2-sol"),
+            ("openai", "gpt-4o-mini", "gpt-6-luna"),
+            ("anthropic", "claude-sonnet-4-6", "claude-sonnet-5-5"),
+            ("anthropic", "claude-opus-4-6", "claude-opus-5-5"),
+            ("anthropic", "claude-haiku-4-5-20251001", "claude-haiku-5-5"),
+            ("gemini", "gemini-2.5-flash", "gemini-4-hydrogen"),
+            ("gemini", "gemini-2.5-pro", "gemini-4-carbon"),
+        ] {
+            assert_eq!(listed_model(provider, Some(saved.into())).as_deref(), Some(now));
+        }
+        // An id the app never offered is no choice at all.
+        assert_eq!(listed_model("openai", Some("made-up-model".into())), None);
         // A model from another provider is not a valid choice either.
         assert_eq!(listed_model("openai", Some("claude-sonnet-5-5".into())), None);
         assert_eq!(listed_model("openai", None), None);

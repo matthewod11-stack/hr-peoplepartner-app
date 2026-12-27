@@ -1320,10 +1320,10 @@ export interface ImportEnps {
 }
 
 /**
- * Clear all data from the database (for test data reset)
+ * Remove the bundled sample company. Real records are kept.
  */
-export async function bulkClearData(): Promise<void> {
-  return invoke('bulk_clear_data');
+export async function bulkClearSampleData(): Promise<void> {
+  return invoke('bulk_clear_sample_data');
 }
 
 /**

@@ -14,11 +14,11 @@ use openai::OpenAIProvider;
 /// Get a provider by its ID string, optionally with a specific model.
 ///
 /// When `model_override` is `Some`, looks up the model in the catalog and
-/// creates a provider configured for that model. When `None`, uses the
-/// provider's default model.
+/// creates a provider configured for that model, or for its successor if the
+/// catalog no longer lists it. Otherwise uses the provider's default model.
 pub fn get_provider(id: &str, model_override: Option<&str>) -> Option<Box<dyn Provider>> {
     if let Some(model_id) = model_override {
-        if let Some(info) = models::get_model_info(id, model_id) {
+        if let Some(info) = models::current_model(id, model_id) {
             return match id {
                 "anthropic" => Some(Box::new(AnthropicProvider::new_with_model(&info))),
                 "openai" => Some(Box::new(OpenAIProvider::new_with_model(&info))),
@@ -126,5 +126,30 @@ mod tests {
         let provider = get_provider("anthropic", Some("nonexistent-model-xyz"))
             .expect("known provider should resolve even with unknown model");
         assert_eq!(provider.id(), "anthropic");
+    }
+
+    #[test]
+    fn model_saved_by_v0_2_8_sends_its_current_successor() {
+        // An upgrade keeps the old choice in settings. What leaves the machine
+        // must name a model the provider still serves, so check the request.
+        for (provider_id, saved, expected) in [
+            ("openai", "gpt-4o", "gpt-6.2-sol"),
+            ("openai", "gpt-4o-mini", "gpt-6-luna"),
+            ("anthropic", "claude-sonnet-4-6", "claude-sonnet-5-5"),
+            ("anthropic", "claude-opus-4-6", "claude-opus-5-5"),
+            ("anthropic", "claude-haiku-4-5-20251001", "claude-haiku-5-5"),
+            ("gemini", "gemini-2.5-flash", "gemini-4-hydrogen"),
+            ("gemini", "gemini-2.5-pro", "gemini-4-carbon"),
+        ] {
+            let provider = get_provider(provider_id, Some(saved)).expect("known provider");
+            let request = provider
+                .build_streaming_request(&reqwest::Client::new(), &[], &None, "test-key")
+                .build()
+                .expect("request builds");
+            let body = request.body().and_then(|b| b.as_bytes()).unwrap_or_default();
+            let sent = format!("{} {}", request.url(), String::from_utf8_lossy(body));
+            assert!(sent.contains(expected), "{saved}: expected {expected} in {sent}");
+            assert!(!sent.contains(&format!("{saved}\"")), "{saved} still sent: {sent}");
+        }
     }
 }

@@ -3,7 +3,7 @@
 
 import { useState } from 'react';
 import {
-  bulkClearData,
+  bulkClearSampleData,
   bulkImportReviewCycles,
   bulkImportEmployees,
   bulkImportRatings,
@@ -47,7 +47,7 @@ export function TestDataImporter() {
 
     // Initialize steps
     const steps: ImportStatus[] = [
-      { step: 'Clear existing data', status: 'pending' },
+      { step: 'Clear sample data', status: 'pending' },
       { step: 'Import review cycles', status: 'pending' },
       { step: 'Import employees', status: 'pending' },
       { step: 'Import performance ratings', status: 'pending' },
@@ -58,10 +58,10 @@ export function TestDataImporter() {
     setImportSteps(steps);
 
     try {
-      // Step 1: Clear existing data
-      updateStep('Clear existing data', { status: 'running' });
-      await bulkClearData();
-      updateStep('Clear existing data', { status: 'success' });
+      // Step 1: Clear sample data
+      updateStep('Clear sample data', { status: 'running' });
+      await bulkClearSampleData();
+      updateStep('Clear sample data', { status: 'success' });
 
       // Step 2: Import review cycles (must be first for FK references)
       updateStep('Import review cycles', { status: 'running' });
@@ -152,8 +152,9 @@ export function TestDataImporter() {
 
       <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 mb-6">
         <p className="text-amber-800 text-sm">
-          <strong>Development Tool:</strong> This will clear all existing data and load
-          100 test employees with performance ratings, reviews, and eNPS responses.
+          <strong>Development Tool:</strong> This loads a fresh copy of the Acme Corp
+          sample company: 100 employees with performance ratings, reviews, and eNPS responses.
+          Your own records stay.
         </p>
       </div>
 
@@ -180,15 +181,16 @@ export function TestDataImporter() {
       {showConfirm && (
         <div className="bg-red-50 border border-red-200 rounded-lg p-4 mb-4">
           <p className="text-red-800 mb-3">
-            This will <strong>DELETE ALL EXISTING DATA</strong> and replace it with test data.
-            Are you sure?
+            This resets the sample company and <strong>discards any changes you made to
+            sample employees</strong>. If you have your own employees, the sample company is
+            added next to them. Are you sure?
           </p>
           <div className="flex gap-2">
             <button
               onClick={handleImport}
               className="px-4 py-2 bg-red-600 text-white rounded hover:bg-red-700"
             >
-              Yes, Clear and Import
+              Yes, Reset Sample Data
             </button>
             <button
               onClick={() => setShowConfirm(false)}

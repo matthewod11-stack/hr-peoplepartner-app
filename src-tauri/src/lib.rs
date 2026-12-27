@@ -152,7 +152,7 @@ pub fn run() {
             commands::import::map_rating_columns,
             commands::import::map_enps_columns,
             // Bulk import (test data)
-            commands::import::bulk_clear_data,
+            commands::import::bulk_clear_sample_data,
             commands::import::bulk_import_review_cycles,
             commands::import::bulk_import_employees,
             commands::import::bulk_import_ratings,

@@ -420,7 +420,7 @@ pub async fn resolve_active_provider(
         .unwrap_or_else(|| "anthropic".to_string());
     let model_key = format!("active_model_{}", provider_id);
     // A choice saved before a catalog refresh may name a retired model;
-    // treat it as "no choice" so labels match the default that answers.
+    // resolve it so labels match the model that answers.
     let model_id = crate::models::listed_model(
         &provider_id,
         crate::settings::get_setting(pool, &model_key).await?,
@@ -1023,10 +1023,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn resolve_active_provider_drops_retired_saved_model() {
+    async fn resolve_active_provider_moves_retired_saved_model_to_its_successor() {
         // A selection saved before a catalog refresh must not be reported
         // (or recorded on audit rows) as the model in use: the provider
-        // factory answers with the default instead.
+        // factory answers with its current successor instead.
         let pool = test_pool().await;
         crate::settings::set_setting(&pool, "active_provider", "openai")
             .await
@@ -1036,7 +1036,7 @@ mod tests {
             .unwrap();
         let active = resolve_active_provider(&pool).await.unwrap();
         assert_eq!(active.provider_id, "openai");
-        assert_eq!(active.model_id, None);
+        assert_eq!(active.model_id.as_deref(), Some("gpt-6-luna"));
     }
 
     #[tokio::test]
