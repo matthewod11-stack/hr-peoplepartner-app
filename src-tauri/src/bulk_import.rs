@@ -102,20 +102,52 @@ pub struct ImportEnps {
 // Bulk Import Functions
 // ============================================================================
 
-/// Clear all test data from the database.
+/// Remove the bundled sample company and nothing else.
 ///
-/// Wrapped in a transaction so an interrupted run (panic, IPC drop, manual
-/// kill mid-execution) cannot leave the DB in a half-deleted state where
-/// e.g. `employees` is empty but `performance_reviews` still references the
-/// vanished IDs.
-pub async fn clear_all_data(pool: &DbPool) -> Result<(), ImportError> {
+/// Real records must survive this: it runs from onboarding (first load and
+/// Retry) and from the test-data importer, on databases that can hold real
+/// employees next to the sample ones.
+///
+/// - Sample employees go, and their ratings, reviews, eNPS responses,
+///   highlights and summaries go with them (ON DELETE CASCADE). A row counts as
+///   sample only while it is marked and still has its bundled @acmecorp.com
+///   address, so a sample row the user turned into a real person is kept.
+/// - A real employee who reported to a sample employee stays, with the manager
+///   cleared. `manager_id` has no foreign key, so nothing else would clear it.
+/// - A sample review cycle goes only when nothing is attached to it any more.
+///   Deleting one that a real employee's rating or review uses would cascade to
+///   that real record.
+///
+/// One transaction, so an interrupted run leaves the database untouched.
+pub async fn clear_sample_data(pool: &DbPool) -> Result<(), ImportError> {
     let mut tx = pool.begin().await?;
-    // Delete in order respecting foreign key constraints
-    sqlx::query("DELETE FROM enps_responses").execute(&mut *tx).await?;
-    sqlx::query("DELETE FROM performance_reviews").execute(&mut *tx).await?;
-    sqlx::query("DELETE FROM performance_ratings").execute(&mut *tx).await?;
-    sqlx::query("DELETE FROM employees").execute(&mut *tx).await?;
-    sqlx::query("DELETE FROM review_cycles").execute(&mut *tx).await?;
+    sqlx::query(
+        r#"
+        UPDATE employees SET manager_id = NULL
+        WHERE NOT (is_sample = 1 AND email LIKE '%@acmecorp.com')
+          AND manager_id IN (
+              SELECT id FROM employees
+              WHERE is_sample = 1 AND email LIKE '%@acmecorp.com'
+          )
+        "#,
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM employees WHERE is_sample = 1 AND email LIKE '%@acmecorp.com'")
+        .execute(&mut *tx)
+        .await?;
+    // Runs after the employee delete: whatever is still attached is real.
+    sqlx::query(
+        r#"
+        DELETE FROM review_cycles
+        WHERE is_sample = 1
+          AND NOT EXISTS (SELECT 1 FROM performance_ratings WHERE review_cycle_id = review_cycles.id)
+          AND NOT EXISTS (SELECT 1 FROM performance_reviews WHERE review_cycle_id = review_cycles.id)
+          AND NOT EXISTS (SELECT 1 FROM review_highlights WHERE review_cycle_id = review_cycles.id)
+        "#,
+    )
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -125,6 +157,10 @@ pub async fn clear_all_data(pool: &DbPool) -> Result<(), ImportError> {
 /// All-or-nothing: any per-row failure rolls the whole batch back. Previous
 /// behavior persisted the rows that succeeded before the first failure,
 /// leaving the DB in a partial state that complicated re-imports.
+///
+/// A row that is already there is skipped, never overwritten: `clear_sample_data`
+/// keeps sample rows that real records depend on, and loading the sample company
+/// again must work around them. The other loaders below do the same.
 pub async fn import_review_cycles(
     pool: &DbPool,
     cycles: Vec<ImportReviewCycle>,
@@ -136,8 +172,9 @@ pub async fn import_review_cycles(
     for cycle in cycles {
         let result = sqlx::query(
             r#"
-            INSERT INTO review_cycles (id, name, cycle_type, start_date, end_date, status)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO review_cycles (id, name, cycle_type, start_date, end_date, status, is_sample)
+            VALUES (?, ?, ?, ?, ?, ?, 1)
+            ON CONFLICT(id) DO NOTHING
             "#,
         )
         .bind(&cycle.id)
@@ -150,7 +187,7 @@ pub async fn import_review_cycles(
         .await;
 
         match result {
-            Ok(_) => inserted += 1,
+            Ok(done) => inserted += done.rows_affected() as usize,
             Err(e) => {
                 errors.push(format!("{}: {}", cycle.id, e));
                 // Drop tx without commit → automatic rollback. Returning
@@ -189,6 +226,7 @@ pub async fn import_employees_bulk(
                 hire_date, work_state, status, date_of_birth, gender, ethnicity,
                 termination_date, termination_reason, is_sample
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+            ON CONFLICT(id) DO NOTHING
             "#,
         )
         .bind(&emp.id)
@@ -209,7 +247,7 @@ pub async fn import_employees_bulk(
         .await;
 
         match result {
-            Ok(_) => inserted += 1,
+            Ok(done) => inserted += done.rows_affected() as usize,
             Err(e) => {
                 errors.push(format!("{}: {}", emp.id, e));
                 return Ok(BulkImportResult { inserted: 0, errors, warnings: Vec::new() });
@@ -239,6 +277,7 @@ pub async fn import_ratings_bulk(
                 id, employee_id, review_cycle_id, reviewer_id,
                 overall_rating, goals_rating, competencies_rating, rating_date
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT DO NOTHING
             "#,
         )
         .bind(&rating.id)
@@ -253,7 +292,7 @@ pub async fn import_ratings_bulk(
         .await;
 
         match result {
-            Ok(_) => inserted += 1,
+            Ok(done) => inserted += done.rows_affected() as usize,
             Err(e) => {
                 errors.push(format!("{}: {}", rating.id, e));
                 return Ok(BulkImportResult { inserted: 0, errors, warnings: Vec::new() });
@@ -293,6 +332,7 @@ pub async fn import_reviews_bulk(
                 id, employee_id, review_cycle_id, reviewer_id,
                 strengths, areas_for_improvement, accomplishments, manager_comments, review_date
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT DO NOTHING
             "#,
         )
         .bind(&review.id)
@@ -308,6 +348,7 @@ pub async fn import_reviews_bulk(
         .await;
 
         match result {
+            Ok(done) if done.rows_affected() == 0 => {}
             Ok(_) => {
                 inserted += 1;
                 inserted_reviews.push((review.id.clone(), review.employee_id.clone()));
@@ -409,6 +450,7 @@ pub async fn import_enps_bulk(
             INSERT INTO enps_responses (
                 id, employee_id, survey_date, survey_name, score, feedback_text
             ) VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO NOTHING
             "#,
         )
         .bind(&enps.id)
@@ -421,7 +463,7 @@ pub async fn import_enps_bulk(
         .await;
 
         match result {
-            Ok(_) => inserted += 1,
+            Ok(done) => inserted += done.rows_affected() as usize,
             Err(e) => {
                 errors.push(format!("{}: {}", enps.id, e));
                 return Ok(BulkImportResult { inserted: 0, errors, warnings: Vec::new() });
@@ -450,24 +492,24 @@ pub struct IntegrityCheckResult {
 pub async fn verify_integrity(pool: &DbPool) -> Result<Vec<IntegrityCheckResult>, ImportError> {
     let mut results = Vec::new();
 
-    // Check 1: Employee count
-    let emp_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM employees")
+    // Check 1: Sample employee count (real employees may sit alongside)
+    let emp_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM employees WHERE is_sample = 1")
         .fetch_one(pool)
         .await?;
     results.push(IntegrityCheckResult {
-        check_name: "Employee count".to_string(),
+        check_name: "Sample employee count".to_string(),
         passed: emp_count == 100,
         expected: 100,
         actual: emp_count,
         details: None,
     });
 
-    // Check 2: Review cycle count
-    let cycle_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM review_cycles")
+    // Check 2: Sample review cycle count
+    let cycle_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM review_cycles WHERE is_sample = 1")
         .fetch_one(pool)
         .await?;
     results.push(IntegrityCheckResult {
-        check_name: "Review cycle count".to_string(),
+        check_name: "Sample review cycle count".to_string(),
         passed: cycle_count == 3,
         expected: 3,
         actual: cycle_count,
@@ -628,9 +670,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn clear_all_data_succeeds_on_empty_db() {
+    async fn clear_sample_data_succeeds_on_empty_db() {
         let pool = test_pool().await;
-        clear_all_data(&pool).await.expect("clear empty db");
+        clear_sample_data(&pool).await.expect("clear empty db");
     }
 
     #[tokio::test]
@@ -685,26 +727,212 @@ mod tests {
         assert_eq!(count, 0, "transaction must roll back the first 2 rows too");
     }
 
-    #[tokio::test]
-    async fn clear_all_data_then_import_is_atomic_pair() {
-        // Pre-populate, then exercise the full clear-and-reimport flow that
-        // a CSV refresh hits in production.
-        let pool = test_pool().await;
-        let original = vec![make_employee("emp-1", "alice@example.com")];
-        import_employees_bulk(&pool, original).await.unwrap();
+    async fn run(pool: &DbPool, sql: &'static str) {
+        sqlx::query(sql).execute(pool).await.expect(sql);
+    }
 
-        clear_all_data(&pool).await.expect("clear succeeded");
+    async fn count(pool: &DbPool, sql: &'static str) -> i64 {
+        sqlx::query_scalar(sql).fetch_one(pool).await.expect(sql)
+    }
 
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM employees")
-            .fetch_one(&pool)
+    fn sample_cycle(id: &str) -> ImportReviewCycle {
+        ImportReviewCycle {
+            id: id.to_string(),
+            name: format!("Cycle {id}"),
+            cycle_type: "annual".to_string(),
+            start_date: "2024-01-01".to_string(),
+            end_date: "2024-12-31".to_string(),
+            status: "closed".to_string(),
+        }
+    }
+
+    fn sample_rating(id: &str, employee_id: &str, cycle_id: &str) -> ImportRating {
+        ImportRating {
+            id: id.to_string(),
+            employee_id: employee_id.to_string(),
+            review_cycle_id: cycle_id.to_string(),
+            reviewer_id: None,
+            overall_rating: 4.0,
+            goals_rating: None,
+            competency_rating: None,
+            submitted_at: None,
+        }
+    }
+
+    fn sample_review(id: &str, employee_id: &str, cycle_id: &str) -> ImportReview {
+        ImportReview {
+            id: id.to_string(),
+            employee_id: employee_id.to_string(),
+            review_cycle_id: cycle_id.to_string(),
+            reviewer_id: None,
+            strengths: Some("samplestrength".to_string()),
+            areas_for_improvement: None,
+            accomplishments: None,
+            manager_comments: None,
+            submitted_at: None,
+        }
+    }
+
+    fn sample_enps(id: &str, employee_id: &str) -> ImportEnps {
+        ImportEnps {
+            id: id.to_string(),
+            employee_id: employee_id.to_string(),
+            survey_date: "2024-06-15".to_string(),
+            survey_name: "Q2 2024 Pulse".to_string(),
+            score: 7,
+            feedback_text: None,
+            submitted_at: None,
+        }
+    }
+
+    /// Load a small sample company through the same five calls the app makes.
+    /// Returns the rows inserted by each, in load order.
+    async fn load_sample_company(pool: &DbPool) -> Vec<usize> {
+        let results = vec![
+            import_review_cycles(
+                pool,
+                vec![sample_cycle("rc_2023_annual"), sample_cycle("rc_2024_annual")],
+            )
             .await
-            .unwrap();
-        assert_eq!(count, 0);
+            .unwrap(),
+            import_employees_bulk(
+                pool,
+                vec![
+                    make_employee("emp_s1", "margaret.chen@acmecorp.com"),
+                    make_employee("emp_s2", "sam.lee@acmecorp.com"),
+                ],
+            )
+            .await
+            .unwrap(),
+            import_ratings_bulk(
+                pool,
+                vec![
+                    sample_rating("rat_s1", "emp_s1", "rc_2023_annual"),
+                    sample_rating("rat_s2", "emp_s2", "rc_2024_annual"),
+                ],
+            )
+            .await
+            .unwrap(),
+            import_reviews_bulk(pool, vec![sample_review("rev_s1", "emp_s1", "rc_2024_annual")])
+                .await
+                .unwrap(),
+            import_enps_bulk(pool, vec![sample_enps("enps_s1", "emp_s1")])
+                .await
+                .unwrap(),
+        ];
+        for r in &results {
+            assert!(r.errors.is_empty(), "sample load failed: {:?}", r.errors);
+        }
+        results.into_iter().map(|r| r.inserted).collect()
+    }
 
-        // And we can re-import using the same id without collision.
-        let reimport = vec![make_employee("emp-1", "alice@example.com")];
-        let result = import_employees_bulk(&pool, reimport).await.unwrap();
-        assert_eq!(result.inserted, 1);
+    /// Real records next to the sample company. `real-1` reports to a sample
+    /// employee and was rated and reviewed, by a sample employee, in the sample
+    /// cycle rc_2024_annual. `real-2` uses only a cycle the user created.
+    async fn add_real_records(pool: &DbPool) {
+        run(pool, "INSERT INTO review_cycles (id, name, cycle_type, start_date, end_date)
+                   VALUES ('cycle-real', 'H1', 'semi-annual', '2026-01-01', '2026-06-30')").await;
+        run(pool, "INSERT INTO employees (id, email, full_name, manager_id) VALUES
+                   ('real-1', 'jane@realco.com', 'Jane Real', 'emp_s1'),
+                   ('real-2', 'omar@realco.com', 'Omar Real', 'real-1')").await;
+        run(pool, "INSERT INTO performance_ratings
+                   (id, employee_id, review_cycle_id, overall_rating, reviewer_id) VALUES
+                   ('rat-real-1', 'real-1', 'rc_2024_annual', 4.5, 'emp_s1'),
+                   ('rat-real-2', 'real-2', 'cycle-real', 3.5, 'real-1')").await;
+        run(pool, "INSERT INTO performance_reviews
+                   (id, employee_id, review_cycle_id, strengths, reviewer_id) VALUES
+                   ('rev-real-1', 'real-1', 'rc_2024_annual', 'realstrength', 'emp_s1')").await;
+        run(pool, "INSERT INTO review_highlights (id, review_id, employee_id, review_cycle_id)
+                   VALUES ('hl-real-1', 'rev-real-1', 'real-1', 'rc_2024_annual')").await;
+        run(pool, "INSERT INTO enps_responses (id, employee_id, score, survey_date)
+                   VALUES ('enps-real-1', 'real-1', 9, '2026-03-01')").await;
+    }
+
+    async fn assert_real_records_intact(pool: &DbPool) {
+        assert_eq!(count(pool, "SELECT COUNT(*) FROM employees WHERE id IN ('real-1', 'real-2') AND is_sample = 0").await, 2);
+        assert_eq!(count(pool, "SELECT COUNT(*) FROM performance_ratings WHERE (id = 'rat-real-1' AND overall_rating = 4.5 AND review_cycle_id = 'rc_2024_annual') OR (id = 'rat-real-2' AND overall_rating = 3.5 AND reviewer_id = 'real-1')").await, 2);
+        assert_eq!(count(pool, "SELECT COUNT(*) FROM performance_reviews WHERE id = 'rev-real-1' AND strengths = 'realstrength'").await, 1);
+        assert_eq!(count(pool, "SELECT COUNT(*) FROM review_highlights WHERE id = 'hl-real-1'").await, 1);
+        assert_eq!(count(pool, "SELECT COUNT(*) FROM enps_responses WHERE id = 'enps-real-1' AND score = 9").await, 1);
+        assert_eq!(count(pool, "SELECT COUNT(*) FROM review_cycles WHERE id = 'cycle-real' AND is_sample = 0").await, 1);
+        assert_eq!(count(pool, "SELECT COUNT(*) FROM employees WHERE id = 'real-2' AND manager_id = 'real-1'").await, 1);
+    }
+
+    /// The data loss bug: clearing the sample company emptied all five tables,
+    /// real rows included.
+    #[tokio::test]
+    async fn clear_sample_data_keeps_every_real_record() {
+        let pool = test_pool().await;
+        load_sample_company(&pool).await;
+        add_real_records(&pool).await;
+
+        clear_sample_data(&pool).await.expect("clear succeeded");
+
+        assert_real_records_intact(&pool).await;
+        // The sample company is gone, and nothing but the real rows is left.
+        assert_eq!(count(&pool, "SELECT COUNT(*) FROM employees").await, 2);
+        assert_eq!(count(&pool, "SELECT COUNT(*) FROM performance_ratings").await, 2);
+        assert_eq!(count(&pool, "SELECT COUNT(*) FROM performance_reviews").await, 1);
+        assert_eq!(count(&pool, "SELECT COUNT(*) FROM enps_responses").await, 1);
+        // rc_2023_annual had only sample ratings; rc_2024_annual holds real-1's.
+        assert_eq!(count(&pool, "SELECT COUNT(*) FROM review_cycles WHERE id = 'rc_2023_annual'").await, 0);
+        assert_eq!(count(&pool, "SELECT COUNT(*) FROM review_cycles WHERE id = 'rc_2024_annual'").await, 1);
+        // Links from real rows to deleted sample people are cleared, not left dangling.
+        assert_eq!(count(&pool, "SELECT COUNT(*) FROM employees WHERE id = 'real-1' AND manager_id IS NULL").await, 1);
+        assert_eq!(count(&pool, "SELECT COUNT(*) FROM performance_ratings WHERE id = 'rat-real-1' AND reviewer_id IS NULL").await, 1);
+        assert_eq!(count(&pool, "SELECT COUNT(*) FROM pragma_foreign_key_check").await, 0);
+        // Review search follows: the real review is findable, the sample one is not.
+        assert_eq!(count(&pool, "SELECT COUNT(*) FROM performance_reviews_fts WHERE performance_reviews_fts MATCH 'realstrength'").await, 1);
+        assert_eq!(count(&pool, "SELECT COUNT(*) FROM performance_reviews_fts WHERE performance_reviews_fts MATCH 'samplestrength'").await, 0);
+    }
+
+    /// Clear and load again, twice, with real records present: the sample
+    /// company comes back whole around the kept cycle and real rows never move.
+    #[tokio::test]
+    async fn sample_company_reloads_alongside_real_records() {
+        let pool = test_pool().await;
+        assert_eq!(load_sample_company(&pool).await, vec![2, 2, 2, 1, 1]);
+        add_real_records(&pool).await;
+
+        for _ in 0..2 {
+            clear_sample_data(&pool).await.expect("clear succeeded");
+            // One cycle was kept for real-1, so one of the two is inserted.
+            assert_eq!(load_sample_company(&pool).await, vec![1, 2, 2, 1, 1]);
+            assert_real_records_intact(&pool).await;
+            assert_eq!(count(&pool, "SELECT COUNT(*) FROM employees WHERE is_sample = 1").await, 2);
+            assert_eq!(count(&pool, "SELECT COUNT(*) FROM review_cycles WHERE is_sample = 1").await, 2);
+        }
+    }
+
+    /// With no real records, a clear still removes the whole sample company.
+    #[tokio::test]
+    async fn clear_sample_data_empties_a_sample_only_database() {
+        let pool = test_pool().await;
+        load_sample_company(&pool).await;
+        clear_sample_data(&pool).await.expect("clear succeeded");
+        assert_eq!(
+            count(&pool, "SELECT (SELECT COUNT(*) FROM employees) + (SELECT COUNT(*) FROM review_cycles)
+                        + (SELECT COUNT(*) FROM performance_ratings) + (SELECT COUNT(*) FROM performance_reviews)
+                        + (SELECT COUNT(*) FROM enps_responses)").await,
+            0
+        );
+    }
+
+    /// A user can edit a sample employee into a real person. Changing the email
+    /// takes the row out of the reset, with its ratings, and a reload must not
+    /// overwrite it or trip over it.
+    #[tokio::test]
+    async fn sample_employee_edited_into_a_real_person_is_kept() {
+        let pool = test_pool().await;
+        load_sample_company(&pool).await;
+        run(&pool, "UPDATE employees SET email = 'sam@realco.com', full_name = 'Sam Real' WHERE id = 'emp_s2'").await;
+
+        clear_sample_data(&pool).await.expect("clear succeeded");
+        assert_eq!(count(&pool, "SELECT COUNT(*) FROM employees").await, 1);
+        assert_eq!(count(&pool, "SELECT COUNT(*) FROM performance_ratings WHERE employee_id = 'emp_s2'").await, 1);
+
+        assert_eq!(load_sample_company(&pool).await, vec![1, 1, 1, 1, 1]);
+        assert_eq!(count(&pool, "SELECT COUNT(*) FROM employees WHERE id = 'emp_s2' AND full_name = 'Sam Real'").await, 1);
     }
 
     /// #106: rows inserted through the bulk path are sample/test data and must

@@ -127,4 +127,30 @@ mod tests {
             .expect("known provider should resolve even with unknown model");
         assert_eq!(provider.id(), "anthropic");
     }
+
+    #[test]
+    fn model_saved_by_v0_2_8_sends_the_current_default() {
+        // An upgrade keeps the old choice in settings. What leaves the machine
+        // must name a model the provider still serves, so check the request.
+        for (provider_id, saved) in [
+            ("openai", "gpt-4o"),
+            ("openai", "gpt-4o-mini"),
+            ("anthropic", "claude-sonnet-4-6"),
+            ("anthropic", "claude-opus-4-6"),
+            ("anthropic", "claude-haiku-4-5-20251001"),
+            ("gemini", "gemini-2.5-flash"),
+            ("gemini", "gemini-2.5-pro"),
+        ] {
+            let provider = get_provider(provider_id, Some(saved)).expect("known provider");
+            let request = provider
+                .build_streaming_request(&reqwest::Client::new(), &[], &None, "test-key")
+                .build()
+                .expect("request builds");
+            let body = request.body().and_then(|b| b.as_bytes()).unwrap_or_default();
+            let sent = format!("{} {}", request.url(), String::from_utf8_lossy(body));
+            let default = models::default_model_for_provider(provider_id).unwrap();
+            assert!(sent.contains(default), "{saved}: expected {default} in {sent}");
+            assert!(!sent.contains(&format!("{saved}\"")), "{saved} still sent: {sent}");
+        }
+    }
 }

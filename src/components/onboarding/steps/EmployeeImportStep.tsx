@@ -1,9 +1,9 @@
 // People Partner - Employee Import Step (Step 4)
 // Auto-loads sample data on first launch; offers option to import custom data
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
-  bulkClearData,
+  bulkClearSampleData,
   bulkImportReviewCycles,
   bulkImportEmployees,
   bulkImportRatings,
@@ -30,31 +30,9 @@ export function EmployeeImportStep({ onContinue }: EmployeeImportStepProps) {
   const [employeeCount, setEmployeeCount] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState(0);
-
-  // Check for existing employees and auto-load sample data if none
-  useEffect(() => {
-    const checkAndLoad = async () => {
-      try {
-        // Check if we already have employees
-        const result = await listEmployees({}, 1, 0);
-        if (result.total > 0) {
-          // Already have data
-          setEmployeeCount(result.total);
-          setStatus('success');
-          return;
-        }
-
-        // No employees - auto-load sample data
-        await loadSampleData();
-      } catch (err) {
-        console.error('[Onboarding] Employee check failed:', err);
-        setError('Failed to check existing data');
-        setStatus('error');
-      }
-    };
-
-    checkAndLoad();
-  }, []);
+  // Set once the employee check has succeeded and found nobody. Until then the
+  // database may hold real employees, so Retry must check again, not load.
+  const confirmedEmpty = useRef(false);
 
   const loadSampleData = useCallback(async () => {
     setStatus('loading');
@@ -62,9 +40,9 @@ export function EmployeeImportStep({ onContinue }: EmployeeImportStepProps) {
     setError(null);
 
     try {
-      // Step 1: Clear any partial data
+      // Step 1: Clear any partly loaded sample data
       setProgress(10);
-      await bulkClearData();
+      await bulkClearSampleData();
 
       // Step 2: Import review cycles (must be first for FK references)
       setProgress(20);
@@ -96,6 +74,32 @@ export function EmployeeImportStep({ onContinue }: EmployeeImportStepProps) {
       setStatus('error');
     }
   }, []);
+
+  // Check for existing employees and auto-load sample data if none
+  const checkAndLoad = useCallback(async () => {
+    try {
+      const result = await listEmployees({}, 1, 0);
+      if (result.total > 0) {
+        // Already have data
+        setEmployeeCount(result.total);
+        setStatus('success');
+        return;
+      }
+
+      confirmedEmpty.current = true;
+      await loadSampleData();
+    } catch (err) {
+      console.error('[Onboarding] Employee check failed:', err);
+      setError('Failed to check existing data');
+      setStatus('error');
+    }
+  }, [loadSampleData]);
+
+  useEffect(() => {
+    checkAndLoad();
+  }, [checkAndLoad]);
+
+  const handleRetry = () => (confirmedEmpty.current ? loadSampleData() : checkAndLoad());
 
   return (
     <div className="w-full">
@@ -193,7 +197,7 @@ export function EmployeeImportStep({ onContinue }: EmployeeImportStepProps) {
           <div className="flex gap-3 justify-center">
             <button
               type="button"
-              onClick={loadSampleData}
+              onClick={handleRetry}
               className="px-4 py-2 bg-primary-500 hover:bg-primary-600 text-white font-medium rounded-lg transition-colors"
             >
               Retry

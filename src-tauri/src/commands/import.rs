@@ -70,12 +70,12 @@ pub(crate) fn map_enps_columns(
 // Bulk Import Commands (Test Data)
 // ============================================================================
 
-/// Clear all data from the database (for test data reset)
+/// Remove the bundled sample company; real records are kept
 #[tauri::command]
-pub(crate) async fn bulk_clear_data(
+pub(crate) async fn bulk_clear_sample_data(
     state: tauri::State<'_, Database>,
 ) -> Result<(), bulk_import::ImportError> {
-    bulk_import::clear_all_data(&state.pool).await
+    bulk_import::clear_sample_data(&state.pool).await
 }
 
 /// Bulk import review cycles with predefined IDs

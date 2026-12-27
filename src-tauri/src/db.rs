@@ -240,6 +240,7 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     (13, "recruiting", include_str!("../migrations/013_recruiting.sql")),
     (14, "employee_is_sample", include_str!("../migrations/014_employee_is_sample.sql")),
     (15, "audit_egress_source_status", include_str!("../migrations/015_audit_egress_source_status.sql")),
+    (16, "review_cycle_is_sample", include_str!("../migrations/016_review_cycle_is_sample.sql")),
 ];
 
 /// Highest version that the pre-versioning runner may have applied. Used only
@@ -687,6 +688,32 @@ mod tests {
         .await
         .unwrap();
 
+        // review_cycles is created by migration 002 (pre-legacy); migration
+        // 016 ALTERs it and flags the bundled cycles. One bundled and one
+        // user-created row prove the backfill tells them apart.
+        sqlx::query(
+            "CREATE TABLE review_cycles (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                cycle_type TEXT NOT NULL,
+                start_date TEXT NOT NULL,
+                end_date TEXT NOT NULL,
+                status TEXT DEFAULT 'active',
+                created_at TEXT DEFAULT (datetime('now'))
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO review_cycles (id, name, cycle_type, start_date, end_date) VALUES
+             ('rc_2024_annual', '2024 Annual Review', 'annual', '2024-01-01', '2024-12-31'),
+             ('real-cycle', '2024 Annual Review', 'annual', '2024-01-01', '2024-12-31')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
         // Seed one row so we can prove migration 011 (which rebuilds the
         // table) preserves data rather than silently wiping it.
         sqlx::query(
@@ -731,6 +758,17 @@ mod tests {
             flagged,
             vec!["legacy-sample".to_string()],
             "014 backfill must flag Acme rows and only Acme rows"
+        );
+
+        let flagged_cycles: Vec<String> =
+            sqlx::query_scalar("SELECT id FROM review_cycles WHERE is_sample = 1")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            flagged_cycles,
+            vec!["rc_2024_annual".to_string()],
+            "016 backfill must flag bundled cycles and only bundled cycles"
         );
 
         // Migration 011's rebuild must preserve existing audit rows.
