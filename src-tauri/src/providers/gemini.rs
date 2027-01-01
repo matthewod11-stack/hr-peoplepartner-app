@@ -12,7 +12,7 @@ use crate::provider::{Provider, ProviderConfig, ProviderMessage, ProviderRespons
 // ============================================================================
 
 const GEMINI_API_BASE: &str = "https://generativelanguage.googleapis.com/v1beta";
-const MODEL: &str = "gemini-4-hydrogen";
+const MODEL: &str = "gemini-helium";
 const MAX_TOKENS: u32 = 32_768;
 
 // ============================================================================
@@ -344,7 +344,7 @@ mod tests {
     fn test_gemini_provider_config() {
         let provider = GeminiProvider::new();
         let config = provider.config();
-        assert_eq!(config.model, "gemini-4-hydrogen");
+        assert_eq!(config.model, "gemini-helium");
         assert_eq!(config.max_tokens, 32_768);
         assert_eq!(
             config.api_url,
@@ -375,7 +375,7 @@ mod tests {
         let provider = GeminiProvider::new();
         assert_eq!(
             provider.generate_url(),
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent"
         );
     }
 
@@ -384,7 +384,7 @@ mod tests {
         let provider = GeminiProvider::new();
         assert_eq!(
             provider.stream_url(),
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:streamGenerateContent?alt=sse"
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:streamGenerateContent?alt=sse"
         );
     }
 

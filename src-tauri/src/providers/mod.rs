@@ -135,10 +135,13 @@ mod tests {
         for (provider_id, saved, expected) in [
             ("openai", "gpt-4o", "gpt-6.2-sol"),
             ("openai", "gpt-4o-mini", "gpt-6-luna"),
-            ("anthropic", "claude-sonnet-4-6", "claude-sonnet-5-5"),
+            ("anthropic", "claude-sonnet-4-6", "claude-sonnet-5-6"),
+            ("anthropic", "claude-sonnet-5-5", "claude-sonnet-5-6"),
             ("anthropic", "claude-opus-4-6", "claude-opus-5-5"),
             ("anthropic", "claude-haiku-4-5-20251001", "claude-haiku-5-5"),
-            ("gemini", "gemini-2.5-flash", "gemini-4-hydrogen"),
+            ("openai", "gpt-6.2-astra", "gpt-6.3-astra"),
+            ("gemini", "gemini-2.5-flash", "gemini-helium"),
+            ("gemini", "gemini-4-hydrogen", "gemini-helium"),
             ("gemini", "gemini-2.5-pro", "gemini-4-carbon"),
         ] {
             let provider = get_provider(provider_id, Some(saved)).expect("known provider");
