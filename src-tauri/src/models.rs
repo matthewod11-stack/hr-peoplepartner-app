@@ -39,7 +39,7 @@ pub struct ModelInfo {
 
 /// Date the catalog below was last checked against each provider's model
 /// and deprecation pages. Bump it whenever the entries are re-verified.
-pub const CATALOG_LAST_VERIFIED: &str = "2026-12-10";
+pub const CATALOG_LAST_VERIFIED: &str = "2027-01-01";
 
 /// Get all available models for a given provider.
 ///
@@ -50,14 +50,17 @@ pub fn models_for_provider(provider_id: &str) -> Vec<ModelInfo> {
     match provider_id {
         "anthropic" => vec![
             ModelInfo {
-                id: "claude-sonnet-5-5".into(),
-                display_name: "Claude Sonnet 5.5".into(),
+                id: "claude-sonnet-5-6".into(),
+                display_name: "Claude Sonnet 5.6".into(),
                 context_window: 1_000_000,
                 max_output_tokens: 16_000,
                 tier: ModelTier::Recommended,
                 is_default: true,
                 supports_temperature: false,
             },
+            // Opus 5.6 is out, but it returns a 400 to any key whose organization
+            // has zero data retention. Opus 5.5 has no such rule and is served
+            // until at least September 2027, so it stays the Premium choice.
             ModelInfo {
                 id: "claude-opus-5-5".into(),
                 display_name: "Claude Opus 5.5".into(),
@@ -88,8 +91,8 @@ pub fn models_for_provider(provider_id: &str) -> Vec<ModelInfo> {
                 supports_temperature: false,
             },
             ModelInfo {
-                id: "gpt-6.2-astra".into(),
-                display_name: "GPT-6.2 Astra".into(),
+                id: "gpt-6.3-astra".into(),
+                display_name: "GPT-6.3 Astra".into(),
                 context_window: 1_050_000,
                 max_output_tokens: 16_000,
                 tier: ModelTier::Premium,
@@ -108,8 +111,8 @@ pub fn models_for_provider(provider_id: &str) -> Vec<ModelInfo> {
         ],
         "gemini" => vec![
             ModelInfo {
-                id: "gemini-4-hydrogen".into(),
-                display_name: "Gemini 4 Hydrogen".into(),
+                id: "gemini-helium".into(),
+                display_name: "Gemini Helium".into(),
                 context_window: 1_048_576,
                 max_output_tokens: 32_768,
                 tier: ModelTier::Recommended,
@@ -142,9 +145,9 @@ pub fn models_for_provider(provider_id: &str) -> Vec<ModelInfo> {
 /// Get the default model ID for a provider.
 pub fn default_model_for_provider(provider_id: &str) -> Option<&'static str> {
     match provider_id {
-        "anthropic" => Some("claude-sonnet-5-5"),
+        "anthropic" => Some("claude-sonnet-5-6"),
         "openai" => Some("gpt-6.2-sol"),
-        "gemini" => Some("gemini-4-hydrogen"),
+        "gemini" => Some("gemini-helium"),
         _ => None,
     }
 }
@@ -161,12 +164,15 @@ pub fn get_model_info(provider_id: &str, model_id: &str) -> Option<ModelInfo> {
 fn delisted_tier(provider_id: &str, model_id: &str) -> Option<ModelTier> {
     match (provider_id, model_id) {
         ("anthropic", "claude-sonnet-4-6") => Some(ModelTier::Recommended),
+        ("anthropic", "claude-sonnet-5-5") => Some(ModelTier::Recommended),
         ("anthropic", "claude-opus-4-6") => Some(ModelTier::Premium),
         ("anthropic", "claude-haiku-4-5-20251001") => Some(ModelTier::Fast),
         ("openai", "gpt-4o") => Some(ModelTier::Recommended),
         ("openai", "gpt-4o-mini") => Some(ModelTier::Fast),
+        ("openai", "gpt-6.2-astra") => Some(ModelTier::Premium),
         ("gemini", "gemini-2.5-flash") => Some(ModelTier::Recommended),
         ("gemini", "gemini-2.5-pro") => Some(ModelTier::Premium),
+        ("gemini", "gemini-4-hydrogen") => Some(ModelTier::Recommended),
         _ => None,
     }
 }
@@ -208,7 +214,7 @@ mod tests {
     fn test_anthropic_models() {
         let models = models_for_provider("anthropic");
         assert_eq!(models.len(), 3);
-        assert_eq!(models[0].id, "claude-sonnet-5-5");
+        assert_eq!(models[0].id, "claude-sonnet-5-6");
         assert!(models[0].is_default);
         assert_eq!(models[1].id, "claude-opus-5-5");
         assert!(!models[1].is_default);
@@ -227,7 +233,7 @@ mod tests {
     fn test_gemini_models() {
         let models = models_for_provider("gemini");
         assert_eq!(models.len(), 3);
-        assert_eq!(models[0].id, "gemini-4-hydrogen");
+        assert_eq!(models[0].id, "gemini-helium");
         assert!(models[0].is_default);
     }
 
@@ -239,9 +245,9 @@ mod tests {
 
     #[test]
     fn test_default_model_for_provider() {
-        assert_eq!(default_model_for_provider("anthropic"), Some("claude-sonnet-5-5"));
+        assert_eq!(default_model_for_provider("anthropic"), Some("claude-sonnet-5-6"));
         assert_eq!(default_model_for_provider("openai"), Some("gpt-6.2-sol"));
-        assert_eq!(default_model_for_provider("gemini"), Some("gemini-4-hydrogen"));
+        assert_eq!(default_model_for_provider("gemini"), Some("gemini-helium"));
         assert_eq!(default_model_for_provider("unknown"), None);
     }
 
@@ -289,6 +295,9 @@ mod tests {
             ("openai", "gpt-4o-mini"),
             ("gemini", "gemini-2.5-flash"),
             ("gemini", "gemini-2.5-pro"),
+            ("anthropic", "claude-sonnet-5-5"),
+            ("openai", "gpt-6.2-astra"),
+            ("gemini", "gemini-4-hydrogen"),
         ] {
             assert!(get_model_info(provider, id).is_none(), "{} still listed", id);
         }
@@ -303,10 +312,13 @@ mod tests {
         for (provider, saved, now) in [
             ("openai", "gpt-4o", "gpt-6.2-sol"),
             ("openai", "gpt-4o-mini", "gpt-6-luna"),
-            ("anthropic", "claude-sonnet-4-6", "claude-sonnet-5-5"),
+            ("anthropic", "claude-sonnet-4-6", "claude-sonnet-5-6"),
+            ("anthropic", "claude-sonnet-5-5", "claude-sonnet-5-6"),
             ("anthropic", "claude-opus-4-6", "claude-opus-5-5"),
             ("anthropic", "claude-haiku-4-5-20251001", "claude-haiku-5-5"),
-            ("gemini", "gemini-2.5-flash", "gemini-4-hydrogen"),
+            ("openai", "gpt-6.2-astra", "gpt-6.3-astra"),
+            ("gemini", "gemini-2.5-flash", "gemini-helium"),
+            ("gemini", "gemini-4-hydrogen", "gemini-helium"),
             ("gemini", "gemini-2.5-pro", "gemini-4-carbon"),
         ] {
             assert_eq!(listed_model(provider, Some(saved.into())).as_deref(), Some(now));
@@ -314,7 +326,7 @@ mod tests {
         // An id the app never offered is no choice at all.
         assert_eq!(listed_model("openai", Some("made-up-model".into())), None);
         // A model from another provider is not a valid choice either.
-        assert_eq!(listed_model("openai", Some("claude-sonnet-5-5".into())), None);
+        assert_eq!(listed_model("openai", Some("claude-sonnet-5-6".into())), None);
         assert_eq!(listed_model("openai", None), None);
     }
 

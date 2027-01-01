@@ -13,7 +13,7 @@ use crate::provider::{Provider, ProviderConfig, ProviderMessage, ProviderRespons
 
 const ANTHROPIC_API_URL: &str = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
-const MODEL: &str = "claude-sonnet-5-5";
+const MODEL: &str = "claude-sonnet-5-6";
 const MAX_TOKENS: u32 = 16_000;
 
 // ============================================================================
@@ -338,7 +338,7 @@ mod tests {
     fn test_anthropic_provider_config() {
         let provider = AnthropicProvider::new();
         let config = provider.config();
-        assert_eq!(config.model, "claude-sonnet-5-5");
+        assert_eq!(config.model, "claude-sonnet-5-6");
         assert_eq!(config.max_tokens, 16_000);
         assert_eq!(config.api_url, "https://api.anthropic.com/v1/messages");
     }
@@ -449,7 +449,7 @@ mod tests {
         let system = Some("You are helpful.".to_string());
 
         let req = provider.build_message_request(&messages, &system, true, None);
-        assert_eq!(req.model, "claude-sonnet-5-5");
+        assert_eq!(req.model, "claude-sonnet-5-6");
         assert_eq!(req.max_tokens, 16_000);
         assert_eq!(req.messages.len(), 1);
         assert_eq!(req.messages[0].role, "user");
@@ -493,7 +493,7 @@ mod tests {
             "id": "msg_1",
             "type": "message",
             "role": "assistant",
-            "model": "claude-sonnet-5-5",
+            "model": "claude-sonnet-5-6",
             "content": [
                 {"type": "thinking", "thinking": "", "signature": "sig"},
                 {"type": "text", "text": "Answer."}
